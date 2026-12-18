@@ -1,0 +1,8 @@
+robosuite==1.5.2
+mujoco==3.3.7
+numpy==1.26.4
+pillow==13.0.0
+torch==2.7.1
+gymnasium==1.2.2
+stable-baselines3==2.7.1
+h5py==3.14.0
