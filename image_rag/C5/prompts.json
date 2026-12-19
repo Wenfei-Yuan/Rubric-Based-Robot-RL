@@ -1,0 +1,98 @@
+{
+  "group": "C5",
+  "items": [
+    "Fingers securely engage cube",
+    "Controlled lift with gripper",
+    "Sustained control across raised frames",
+    "Target height reached"
+  ],
+  "weights": [
+    0.25,
+    0.25,
+    0.25,
+    0.25
+  ],
+  "reference_paths_relative_to": "this file",
+  "examples": [
+    {
+      "reference": "approach",
+      "reference_episode": "lift_demo_42",
+      "reference_steps": [
+        1,
+        35
+      ],
+      "reference_images": [
+        "../references/frame0.png",
+        "../references/approach.png"
+      ],
+      "evidence": "The open fingers are above the cube. The cube stays on the table.",
+      "example_scores": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "prompt": "There are SIX images. Images 1-2 are a retrieved teaching example, in time order. Images 3-6 are a SEPARATE target sequence, in time order. Goal: lift the red cube until its center is more than one cube width above the table. Items in order: Fingers securely engage cube | Controlled lift with gripper | Sustained control across raised frames | Target height reached. Teaching example ONLY (1-2): The open fingers are above the cube. The cube stays on the table. Example scores in item order: [0, 0, 0, 0]. Now judge ONLY the target at image 6 using images 3-6. Do not copy the example. Use 0 for absent, 0.5 for partial, 1 for full; intermediate values allowed. Return only a JSON array of 4 numbers in item order."
+    },
+    {
+      "reference": "lower",
+      "reference_episode": "lift_demo_42",
+      "reference_steps": [
+        35,
+        65
+      ],
+      "reference_images": [
+        "../references/approach.png",
+        "../references/lower.png"
+      ],
+      "evidence": "The open fingers descend around the cube. A visible gap remains. Alignment alone is not a grasp.",
+      "example_scores": [
+        0,
+        0,
+        0,
+        0
+      ],
+      "prompt": "There are SIX images. Images 1-2 are a retrieved teaching example, in time order. Images 3-6 are a SEPARATE target sequence, in time order. Goal: lift the red cube until its center is more than one cube width above the table. Items in order: Fingers securely engage cube | Controlled lift with gripper | Sustained control across raised frames | Target height reached. Teaching example ONLY (1-2): The open fingers descend around the cube. A visible gap remains. Alignment alone is not a grasp. Example scores in item order: [0, 0, 0, 0]. Now judge ONLY the target at image 6 using images 3-6. Do not copy the example. Use 0 for absent, 0.5 for partial, 1 for full; intermediate values allowed. Return only a JSON array of 4 numbers in item order."
+    },
+    {
+      "reference": "grasp",
+      "reference_episode": "lift_demo_42",
+      "reference_steps": [
+        65,
+        80
+      ],
+      "reference_images": [
+        "../references/lower.png",
+        "../references/grasp.png"
+      ],
+      "evidence": "Both fingers close around the cube. Its position relative to the table is unchanged. No lift yet.",
+      "example_scores": [
+        1,
+        0,
+        0,
+        0
+      ],
+      "prompt": "There are SIX images. Images 1-2 are a retrieved teaching example, in time order. Images 3-6 are a SEPARATE target sequence, in time order. Goal: lift the red cube until its center is more than one cube width above the table. Items in order: Fingers securely engage cube | Controlled lift with gripper | Sustained control across raised frames | Target height reached. Teaching example ONLY (1-2): Both fingers close around the cube. Its position relative to the table is unchanged. No lift yet. Example scores in item order: [1, 0, 0, 0]. Now judge ONLY the target at image 6 using images 3-6. Do not copy the example. Use 0 for absent, 0.5 for partial, 1 for full; intermediate values allowed. Return only a JSON array of 4 numbers in item order."
+    },
+    {
+      "reference": "raised",
+      "reference_episode": "lift_demo_42",
+      "reference_steps": [
+        95,
+        115
+      ],
+      "reference_images": [
+        "../references/frame47.png",
+        "../references/lift.png"
+      ],
+      "evidence": "The cube is above the target, held between closed fingers in both views. The grip is maintained after lifting.",
+      "example_scores": [
+        1,
+        1,
+        1,
+        1
+      ],
+      "prompt": "There are SIX images. Images 1-2 are a retrieved teaching example, in time order. Images 3-6 are a SEPARATE target sequence, in time order. Goal: lift the red cube until its center is more than one cube width above the table. Items in order: Fingers securely engage cube | Controlled lift with gripper | Sustained control across raised frames | Target height reached. Teaching example ONLY (1-2): The cube is above the target, held between closed fingers in both views. The grip is maintained after lifting. Example scores in item order: [1, 1, 1, 1]. Now judge ONLY the target at image 6 using images 3-6. Do not copy the example. Use 0 for absent, 0.5 for partial, 1 for full; intermediate values allowed. Return only a JSON array of 4 numbers in item order."
+    }
+  ]
+}
