@@ -1,0 +1,14 @@
+[
+  {"id":"approach","episode":"lift_demo_42","images":["frame0.png","approach.png"],"steps":[1,35],
+   "evidence":"The open fingers are above the cube. The cube stays on the table.",
+   "C4":[0,0],"C5":[0,0,0,0]},
+  {"id":"lower","episode":"lift_demo_42","images":["approach.png","lower.png"],"steps":[35,65],
+   "evidence":"The open fingers descend around the cube. A visible gap remains. Alignment alone is not a grasp.",
+   "C4":[0,0],"C5":[0,0,0,0]},
+  {"id":"grasp","episode":"lift_demo_42","images":["lower.png","grasp.png"],"steps":[65,80],
+   "evidence":"Both fingers close around the cube. Its position relative to the table is unchanged. No lift yet.",
+   "C4":[0,0],"C5":[1,0,0,0]},
+  {"id":"raised","episode":"lift_demo_42","images":["frame47.png","lift.png"],"steps":[95,115],
+   "evidence":"The cube is above the target, held between closed fingers in both views. The grip is maintained after lifting.",
+   "C4":[1,1],"C5":[1,1,1,1]}
+]
