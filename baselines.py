@@ -1,108 +1,72 @@
-"""Paired C1/C2 runs. Launch four workers with start_baselines.ps1."""
-import csv
-import hashlib
+"""Train one group of independent SAC policies. Default reward is C1 (sparse)."""
+import argparse
+from concurrent.futures import ProcessPoolExecutor, as_completed
+from contextlib import redirect_stderr, redirect_stdout
 import json
+from multiprocessing import get_context
 import os
-import sys
-import time
 from pathlib import Path
+from tempfile import TemporaryDirectory
+import traceback
 
-for key in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS"):
-    os.environ[key] = "1"
+import experiment_config as cfg
 
-from sac_check import LiftCheck, OUTPUT, SAC, np, suite, torch
-
-ROOT = OUTPUT / "baselines_10k"
-STEPS, HORIZON, EVAL_SEED = 10000, 100, 10001
-
-
-class LiftRun(LiftCheck):
-    def step(self, action):
-        obs, r, terminal, timeout, info = super().step(action)
-        info["lifted"] = bool(self.env._check_success())
-        return obs, r, terminal, timeout, info
+for var in ("OMP_NUM_THREADS", "MKL_NUM_THREADS", "OPENBLAS_NUM_THREADS", "NUMEXPR_NUM_THREADS"):
+    os.environ[var] = "1"
+os.environ.setdefault("MPLBACKEND", "Agg")
 
 
-def make_env(seed, dense):
-    return LiftRun(suite.make(
-        "Lift", robots="Panda", seed=seed, reward_shaping=dense, reward_scale=1.,
-        has_renderer=False, has_offscreen_renderer=False, use_camera_obs=False,
-        hard_reset=False, horizon=HORIZON, control_freq=20))
-
-
-def evaluate(model, folder):
-    # A fresh, independently seeded simulator produces the same ten resets.
-    np.random.seed(EVAL_SEED)
-    env = make_env(EVAL_SEED, False)
-    results = []
-    try:
-        with (folder / "rollouts.csv").open("w", newline="") as f:
-            log = csv.writer(f)
-            log.writerow(["rollout", "initial_obs_hash", "success", "first_success_step", "peak_cube_z"])
-            for i in range(10):
-                obs, _ = env.reset()
-                key = hashlib.sha256(obs.tobytes()).hexdigest()
-                first, peak = None, -np.inf
-                for t in range(1, HORIZON + 1):
-                    action, _ = model.predict(obs, deterministic=True)
-                    obs, reward, _, _, _ = env.step(action)
-                    if not np.isfinite(obs).all():
-                        raise ValueError("Non-finite observation")
-                    peak = max(peak, env.env.sim.data.body_xpos[env.env.cube_body_id, 2])
-                    if reward > 0 and first is None:
-                        first = t
-                results.append(int(first is not None))
-                log.writerow([i + 1, key, results[-1], first, peak])
-                f.flush()
-    finally:
-        env.close()
-    return sum(results) / len(results)
-
-
-def run(group, seed):
-    folder = ROOT / f"{group}_seed{seed}"
+def train_seed(group, seed, root):
+    folder = root / f"seed_{seed}"
     folder.mkdir(parents=True, exist_ok=True)
-    final = folder / "result.json"
-    if final.exists():
+    if (folder / "result.json").exists():
+        from summarize_baselines import read_seed
+        read_seed(folder, group, seed)
+        return f"Verified existing {group} seed {seed}, skipping"
+    print(f"Starting {group} seed {seed} ({cfg.STEPS:,} steps)", flush=True)
+    with (folder / "console.log").open("w", encoding="utf-8", buffering=1) as log:
+        with redirect_stdout(log), redirect_stderr(log):
+            try:
+                from lift_sac import run
+                run(seed, group, folder)
+            except Exception:
+                traceback.print_exc()
+                raise
+    result = json.loads((folder / "result.json").read_text(encoding="utf-8"))
+    return f"Finished {group} seed {seed}, success {result['success_rate']:.1%}"
+
+
+def main():
+    p = argparse.ArgumentParser(description=__doc__)
+    p.add_argument("--group", choices=cfg.REWARD_SHAPING, default="C1")
+    p.add_argument("--workers", type=int, default=1, help="Maximum number of simultaneous seeds")
+    p.add_argument("--output", type=Path, default=cfg.OUTPUT, help="Parent of C1 and C2 folders")
+    mode = p.add_mutually_exclusive_group(required=True)
+    mode.add_argument("--all", action="store_true", help="Run seeds 0 through 9")
+    mode.add_argument("--seeds", type=int, choices=cfg.SEEDS, nargs="+")
+    mode.add_argument("--check", action="store_true", help="One epoch in a temporary directory")
+    args = p.parse_args()
+    if args.workers < 1:
+        p.error("--workers must be positive")
+    if args.check:
+        from lift_sac import run
+        with TemporaryDirectory() as tmp:
+            run(100, args.group, Path(tmp), check=True)
         return
-    np.random.seed(seed)
-    print("START", group, seed, flush=True)
-    env = make_env(seed, group == "C2")
-    try:
-        model = SAC("MlpPolicy", env, device="cpu", seed=seed, learning_starts=500,
-                    buffer_size=20000, batch_size=64, policy_kwargs={"net_arch": [64, 64]})
-        start = time.monotonic()
-        with (folder / "training.csv").open("w", newline="") as f:
-            log = csv.writer(f)
-            log.writerow(["steps", "episode_return", "success", "seconds"])
-            lifted = False
-            def record(local, _):
-                nonlocal lifted
-                info = local["infos"][0]
-                lifted |= info["lifted"]
-                if "episode" in info:
-                    log.writerow([model.num_timesteps, info["episode"]["r"],
-                                  int(lifted), round(time.monotonic()-start, 2)])
-                    lifted = False
-                    f.flush()
-                return True
-            model.learn(total_timesteps=STEPS, callback=record)
-        seconds = time.monotonic() - start
-        model.save(folder / "model.zip")
-        model.save_replay_buffer(folder / "replay.pkl")
-    finally:
-        env.close()
-    score = evaluate(model, folder)
-    result = dict(group=group, seed=seed, steps=STEPS, seconds=seconds,
-                  eval_seed=EVAL_SEED, rollouts=10, success_rate=score)
-    tmp = folder / "result.tmp"
-    tmp.write_text(json.dumps(result))
-    tmp.replace(final)
-    print("DONE", result, flush=True)
+    seeds = args.seeds or cfg.SEEDS
+    if len(set(seeds)) != len(seeds):
+        p.error("Duplicate seeds are not allowed")
+    root = args.output.resolve() / args.group
+    print(f"{args.group} reward_shaping={cfg.REWARD_SHAPING[args.group]}, output {root}", flush=True)
+    with ProcessPoolExecutor(max_workers=min(len(seeds), args.workers),
+                             mp_context=get_context("spawn")) as pool:
+        jobs = [pool.submit(train_seed, args.group, s, root) for s in seeds]
+        for job in as_completed(jobs):
+            print(job.result(), flush=True)
+    if set(seeds) == set(cfg.SEEDS):
+        from summarize_baselines import summarize
+        summarize(root, args.group)
 
 
 if __name__ == "__main__":
-    torch.set_num_threads(1)
-    worker = int(sys.argv[1])
-    for s in range(worker // 2, 10, 2):
-        run(("C1", "C2")[worker % 2], s)
+    main()
