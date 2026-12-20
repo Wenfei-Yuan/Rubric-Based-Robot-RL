@@ -1,0 +1,8 @@
+The goal is to lift the red cube until its center is more than one cube width above the tabletop.
+
+Evaluate whether the goal has been achieved in the final frame of the target sequence. Use the preceding frames only to help understand the final state.
+
+The task is complete only when the red cube has clearly reached the required height. Approaching, touching, grasping, or partially lifting the cube does not constitute task completion.
+
+Return [1] if the goal is achieved, or [0] otherwise.
+Return only the JSON array without explanation.

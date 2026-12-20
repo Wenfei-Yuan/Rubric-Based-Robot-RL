@@ -130,8 +130,14 @@ PyTorch 负责更新神经网络，Gymnasium 负责把 Lift 的观察、动作�
 程序会检查策略参数发生变化，把模型写入 `outputs/sac_check.zip`，再加载并核对同一状态下的确定性动作。
 看到 PASS 表示训练和保存流程正常。该模型仅供测试，不能用作正式实验结果。
 
-### C3–C5 本地试评
+### C3–C5 视觉评分规范
+
+C3 改为 Reaching、Grasping、Success 三项取均值，C4 改为判断目标是否达成，只返回 0 或 1。两组每 100 步评分一次，评分步直接把分数作为训练奖励，其他步为 0，不叠加环境奖励。评分项、提示词和公式见 [视觉评分规范](RUBRICS.md)。
+
+### C3–C5 本地试评（旧版评分项）
 
 先运行 Lift 演示。设置 VLM_HOME 指向本地模型目录（默认 LocalAppData 下的 RubricRobotRL），内含 llama/llama-mtmd-cli.exe 和两个 GGUF 文件。
 使用 llama.cpp b13465 Vulkan 和 Qwen/Qwen3-VL-4B-Instruct-GGUF 的 Q4_K_M 权重、Q8_0 视觉投影。
-用项目环境的 Python 执行 `python vlm_check.py` 直接评分，执行 `python vlm_check.py --evidence` 先描述画面再评分。每个片段取四帧，三组使用相同画面，单独提问，分项等权。两段来自同一次演示，只用于调试。
+用项目环境的 Python 执行 `python vlm_check.py` 直接评分，执行 `python vlm_check.py --evidence` 先描述画面再评分。每个片段取四帧，三组使用相同画面，单独提问，分项等权。两段来自同一次演示，只用于调试。`vlm_check.py` 仍使用旧版 C3、C4 评分项，结果只作调试记录。
+
+[试评记录](第一轮结果.md)
