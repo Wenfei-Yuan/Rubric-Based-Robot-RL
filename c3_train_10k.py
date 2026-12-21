@@ -20,6 +20,7 @@ from PIL import Image
 from lift_sac import cfg, make_env, LiftSAC, TrainFreq, TrainFrequencyUnit, torch
 from c3_haiku import MODEL
 from c3_benchmark import parse
+from c3_direct import reward as c3_reward
 from vlm_check import common, questions
 
 ROOT = Path(__file__).resolve().parent / "outputs" / "c3_10k"
@@ -122,7 +123,8 @@ def scorer(cli, *, save_call=write, group="C3", binary_goal=False, rag_three=Fal
             except (TypeError, ValueError):
                 save_call(path, job)
                 continue
-            job.update(scores=values, score=sum(values)/count, end=clock()-origin)
+            job.update(scores=values, score=c3_reward(values) if reaching else sum(values)/count,
+                       end=clock()-origin)
             save_call(path, job)
             return job
         raise ValueError(f"No valid {group} response at {t}")

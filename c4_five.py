@@ -25,7 +25,7 @@ os.environ.setdefault("LOCALAPPDATA",str(HERE))  # vlm_check reads it at import;
 
 from c3_full import (DirectRagStream,create_scorer,make_env,LiftSAC,cfg,torch,np,
                      advance,next_step,restore,snapshot,save_json,save_losses,stamp,
-                     evaluate,clock,CHECK,MODEL)
+                     evaluate,clock,CHECK,MODEL,C3_REWARD,c3_reward)
 from image_rag.three.score import settings
 from stable_baselines3.common.vec_env import SubprocVecEnv
 N=5
@@ -74,7 +74,8 @@ def make_worker(idx,seed,store,group,cli):
     if cli is None:
         def score(t,origin,frames):
             assert len(frames)==3
-            return dict(score=(idx-2)/6,attempts=[],scores=[(idx-2)/2,0,0])
+            s=[(idx-2)/2,0,0]
+            return dict(score=c3_reward(s) if group=="C3" else (idx-2)/6,attempts=[],scores=s)
     else:
         folder=store/f"env_{idx}"
         folder.mkdir(parents=True,exist_ok=True)
@@ -88,6 +89,7 @@ class FiveEnvs(SubprocVecEnv):
     def __init__(self,seed,store,group,cli):
         self.t=self.applied=0
         self.test=cli is None
+        self.group=group
         super().__init__([partial(make_worker,i,seed,store,group,cli) for i in range(N)],start_method="spawn")
 
     @property
@@ -104,10 +106,11 @@ class FiveEnvs(SubprocVecEnv):
         batches=self.env_method("drain")
         metrics=dict(wait_s=clock()-begin,queries=0,calls=0,nonzero=0)
         assert [b[0] for b in batches]==list(range(N))
+        low,high=C3_REWARD["reward_range"] if self.group=="C3" else (-1/3,1)
         for idx,last,rows in batches:
             assert last==end and len(rows)==end//100-start//100
             for step,value,calls,first in rows:
-                assert start<step<=end and step%100==0 and -1/3<=value<=1
+                assert start<step<=end and step%100==0 and low<=value<=high
                 rb.rewards[(step-1)%rb.buffer_size,idx]=value
                 metrics["queries"]+=1
                 metrics["calls"]+=calls
@@ -115,8 +118,10 @@ class FiveEnvs(SubprocVecEnv):
                 key=f"env_{idx}_nonzero_first_item"
                 metrics[key]=metrics.get(key,0)+int(first!=0)
         if self.test:
+            fake=(np.array([c3_reward([(i-2)/2,0,0]) for i in range(N)]) if self.group=="C3"
+                  else (np.arange(N)-2)/6)
             for i in range(start,end):
-                np.testing.assert_allclose(rb.rewards[i%rb.buffer_size],(np.arange(N)-2)/6 if (i+1)%100==0 else np.zeros(N),atol=1e-6)
+                np.testing.assert_allclose(rb.rewards[i%rb.buffer_size],fake if (i+1)%100==0 else np.zeros(N),atol=1e-6)
         self.applied=self.t
         return metrics
 
@@ -130,7 +135,7 @@ def train(seed,group,folder,store,cli,device,stop):
     sac=dict(cfg.SAC,device=device,train_freq=cfg.COLLECT//N)
     if test:
         sac["buffer_size"]=5000
-    config=dict(settings(group),seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
+    config=dict(settings(group),**(C3_REWARD if group=="C3" else {}),seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
                 policies=1,graders=N,model=MODEL,interval_per_env=100,
                 total_steps=cfg.STEPS,warmup=cfg.WARMUP,collect=cfg.COLLECT,updates=cfg.UPDATES,
                 critic_lr=cfg.CRITIC_LR,sac={k:v for k,v in sac.items() if k!="device"},

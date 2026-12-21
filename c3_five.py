@@ -27,7 +27,7 @@ if __name__=="__main__" and "--cpu-test" not in sys.argv:
 
 from c3_full import (DirectRagStream,create_scorer,make_env,LiftSAC,cfg,torch,np,
                      advance,next_step,restore,snapshot,save_json,save_losses,stamp,
-                     evaluate,clock,CHECK,MODEL)
+                     evaluate,clock,CHECK,MODEL,C3_REWARD,c3_reward)
 from c3_queue import CLI,STORE
 from image_rag.three.score import settings
 from stable_baselines3.common.vec_env import SubprocVecEnv
@@ -62,7 +62,8 @@ def make_worker(idx,seed,store,test):
     if test:
         def score(t,origin,frames):
             assert len(frames)==3
-            return dict(score=(idx-2)/6,attempts=[],scores=[(idx-2)/2,0,0])
+            s=[(idx-2)/2,0,0]
+            return dict(score=c3_reward(s),attempts=[],scores=s)
     else:
         folder=store/f"env_{idx}"
         folder.mkdir(parents=True,exist_ok=True)
@@ -91,10 +92,11 @@ class FiveEnvs(SubprocVecEnv):
         batches=self.env_method("drain")
         metrics=dict(wait_s=clock()-begin,queries=0,calls=0,nonzero=0)
         assert [b[0] for b in batches]==list(range(N))
+        low,high=C3_REWARD["reward_range"]
         for idx,last,rows in batches:
             assert last==end and len(rows)==end//100-start//100
             for step,value,calls,reach in rows:
-                assert start<step<=end and step%100==0 and -1/3<=value<=1
+                assert start<step<=end and step%100==0 and low<=value<=high
                 rb.rewards[(step-1)%rb.buffer_size,idx]=value
                 metrics["queries"]+=1
                 metrics["calls"]+=calls
@@ -102,8 +104,9 @@ class FiveEnvs(SubprocVecEnv):
                 key=f"env_{idx}_nonzero_reach"
                 metrics[key]=metrics.get(key,0)+int(reach!=0)
         if self.test:
+            fake=np.array([c3_reward([(i-2)/2,0,0]) for i in range(N)])
             for i in range(start,end):
-                np.testing.assert_allclose(rb.rewards[i%rb.buffer_size],(np.arange(N)-2)/6 if (i+1)%100==0 else np.zeros(N),atol=1e-6)
+                np.testing.assert_allclose(rb.rewards[i%rb.buffer_size],fake if (i+1)%100==0 else np.zeros(N),atol=1e-6)
         self.applied=self.t
         return metrics
 
@@ -120,7 +123,7 @@ def train(seed,folder,store,test,cpu,stop_at=None):
     sac=dict(cfg.SAC,device=device,train_freq=cfg.COLLECT//N)
     if test:
         sac["buffer_size"]=5000
-    config=dict(settings("C3"),seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
+    config=dict(settings("C3"),**C3_REWARD,seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
                 policies=1,graders=N,model=MODEL,interval_per_env=100,torch_version=str(torch.__version__),
                 total_steps=cfg.STEPS,warmup=cfg.WARMUP,collect=cfg.COLLECT,updates=cfg.UPDATES,
                 critic_lr=cfg.CRITIC_LR,sac=sac,env=dict(cfg.ENV,has_offscreen_renderer=True),

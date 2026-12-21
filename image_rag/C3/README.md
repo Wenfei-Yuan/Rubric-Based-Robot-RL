@@ -1,6 +1,6 @@
 # C3 · Reaching, grasping and success
 
-Score three items from a chronological image sequence. The reward at a scoring step is the mean of the three scores.
+Score three items from a chronological image sequence. The reward rises by stage: reaching earns 10, grasping 40 and a lifted cube 100.
 
 [Rubric overview and reward formula](../../RUBRICS.md) · [C4 goal rubric](../C4/README.md)
 
@@ -12,7 +12,7 @@ Score three items from a chronological image sequence. The reward at a scoring s
 | 2 | Grasping | {0, 1} | Is the gripper currently grasping the red cube? |
 | 3 | Success | {0, 1} | Has the robot successfully lifted the red cube off the table? |
 
-C3 score = (Reaching + Grasping + Success) / 3. It ranges from −1/3 to 1.
+C3 reward = 100 if Success is 1, otherwise 10 × Reaching + 40 × Grasping (at most 50). It ranges from −10 to 100. The model still returns the three scores in this order; `c3_direct.reward` applies the weights.
 
 ## Prompt
 
@@ -52,8 +52,9 @@ Training uses `claude-haiku-5-5` through Claude Code CLI 2.1.353 in print mode (
 ## Reward
 
 ```text
-r_t = (Reaching + Grasping + Success) / 3    at every 100th step
-r_t = 0                                      at all other steps
+r_t = 100                                at every 100th step, if Success = 1
+r_t = 10 × Reaching + 40 × Grasping      at every 100th step, if Success = 0
+r_t = 0                                  at all other steps
 ```
 
-No environment reward is added, and no difference between consecutive scores is used.
+No environment reward is added, and no difference between consecutive scores is used. Training configs record the reward (`reward`, `weights`, `lift_reward`, `reward_range`), so a run started under another C3 reward, such as the old mean of the three scores, cannot resume with this one.

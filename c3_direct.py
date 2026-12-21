@@ -2,7 +2,6 @@
 import base64, csv, json, math, subprocess, time, urllib.request
 from contextlib import contextmanager
 from pathlib import Path
-from statistics import mean
 
 HOME = Path(__file__).resolve().parent
 BIN = HOME.parent / ".local-vlm"
@@ -31,6 +30,18 @@ Has the robot successfully lifted the red cube
 off the table?
 
 Return only [reaching, grasping, success]."""
+
+# C3 reward at a scoring step, rising by stage: reaching 10, grasping 40, a lifted cube 100.
+# Training configs record REWARD, so a run started under another C3 reward cannot resume.
+REWARD=dict(reward="100 if Success else 10*Reaching + 40*Grasping at query, zero otherwise",
+            weights=[10,40,0],lift_reward=100,reward_range=[-10,100])
+
+def reward(vals):
+    reaching,grasping,success=vals
+    if success:
+        return float(REWARD["lift_reward"])
+    w=REWARD["weights"]
+    return float(w[0]*reaching+w[1]*grasping)
 
 @contextmanager
 def server():
@@ -84,7 +95,7 @@ def audit():
             a,b=truth[t//50-2],truth[t//50]
             delta=math.hypot(*a["offset_cm"])-math.hypot(*b["offset_cm"])
             row=dict(seed=seed,t=t,delta_cm=delta,gt_dir=direction(delta,.5),gt_g=int(b["grasp"]),
-                     gt_s=int(b["success"]),reach=r,grasp=g,success=s,reward=mean([r,g,s]))
+                     gt_s=int(b["success"]),reach=r,grasp=g,success=s,reward=reward([r,g,s]))
             rows.append(row)
             print(seed,t,round(delta,2),[r,g,s],flush=True)
     with (OUT/"audit.csv").open("w",newline="") as f:

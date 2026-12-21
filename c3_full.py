@@ -18,6 +18,7 @@ from image_rag import score as rag
 from c3_train_10k import (LiftSAC, MODEL, PROMPT, Image, TrainFreq, TrainFrequencyUnit,
                           Wrapper, cfg, clock, make_env, np, scorer, stamp, torch)
 from lift_sac import evaluate
+from c3_direct import REWARD as C3_REWARD, reward as c3_reward
 
 C4_GOAL = (rag.HERE/"C4"/"goal.txt").read_text(encoding="ascii").strip()
 CHECK = 50000
@@ -90,6 +91,8 @@ def create_scorer(cli, store, protocol, group="C3"):
         if row:
             j = json.loads(row[0])
             if j.get("group","C3")==group and "score" in j and [i["sha256"] for i in j["images"]]==[hashlib.sha256(f).hexdigest() for f in frames]:
+                if direct and group=="C3":
+                    j["score"]=c3_reward(j["scores"])  # a cached call may predate the current C3 reward
                 return j
         if direct:
             from image_rag.three.score import reference_for as retrieve_three
@@ -338,6 +341,8 @@ def run(seed,folder,store,cli,protocol,group="C3",require_resume=False):
     if direct:
         from image_rag.three.score import settings
         config.update(settings(group))
+        if group=="C3":
+            config.update(C3_REWARD)
     if protocol=="rag6" or optimized:
         spec=rag
         if optimized:

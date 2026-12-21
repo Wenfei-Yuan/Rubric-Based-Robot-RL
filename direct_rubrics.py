@@ -1,10 +1,9 @@
-"""Direct mean reward for three-frame visual scoring. No simulator reward or PBRS."""
+"""Direct C3 reward for three-frame visual scoring. No simulator reward or PBRS."""
 import io
-from statistics import mean
 from gymnasium import Wrapper
 from PIL import Image
 from lift_camera3 import configure
-from c3_direct import score
+from c3_direct import score, reward as c3_reward
 
 class DirectRubrics(Wrapper):
     def __init__(self, env, scorer=score):
@@ -32,7 +31,7 @@ class DirectRubrics(Wrapper):
             self.frames.append(self.frame())
         if self.t % 100 == 0:
             scores = self.scorer(self.frames)
-            reward = float(mean(scores))
+            reward = c3_reward(scores)
             info["rubrics"] = scores
             self.frames = self.frames[-1:]
         return obs, reward, done, truncated, info

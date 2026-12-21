@@ -2,7 +2,7 @@
 
 | 组别 | 评分项与英文提示词 | 总分 |
 |---|---|---|
-| C3 | [Reaching、Grasping、Success](C3/README.md) | 三项均值，范围 −1/3 到 1 |
+| C3 | [Reaching、Grasping、Success](C3/README.md) | 靠近 10、夹住 40、抬起 100：抬起给 100，否则 10 × Reaching + 40 × Grasping，范围 −10 到 100 |
 | C4 | [Goal achieved](C4/README.md)，提示词见 [goal.txt](C4/goal.txt) | 0 或 1 |
 | C5 | [Process-aware](C5/README.md)，提示词见 [C5 prompts](C5/prompts.json) | 四项各 25% |
 
