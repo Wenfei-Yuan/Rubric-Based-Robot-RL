@@ -134,6 +134,34 @@ PyTorch 负责更新神经网络，Gymnasium 负责把 Lift 的观察、动作�
 
 C3 改为 Reaching、Grasping、Success 三项取均值，C4 改为判断目标是否达成，只返回 0 或 1。两组每 100 步评分一次，评分步直接把分数作为训练奖励，其他步为 0，不叠加环境奖励。评分项、提示词和公式见 [视觉评分规范](RUBRICS.md)。
 
+### C3、C4 视觉奖励训练
+
+**相机**：[lift_camera3.py](lift_camera3.py) 把 `agentview` 改为斜向对准桌面中心，水平 25°、俯视 28°、距离 0.65 m，输出 512 × 384。训练、示范库和离线测试都用这个视角。运行 `python lift_camera3.py 202` 会用种子 202 跑一段预设动作，在 `outputs/camera3/202/` 保存原视角和三种新视角的对比图。
+
+**示范库**：[image_rag/three](image_rag/three/README.md) 是 C3、C4 共用的 20 个示范，来自独立种子 801–804，由 [build_rag_three.py](build_rag_three.py) 生成。训练运行期间不要重新生成。
+
+**运行条件**：脚本用到 Windows 文件锁，目前只在 Windows 上运行过。依赖为 `requirements-lift.txt` 加 Pillow。评分调用 Claude Code CLI 2.1.353，需要登录 Claude Pro 订阅，程序固定从下面的位置调用 CLI。
+
+```powershell
+npm install --prefix "$env:TEMP\rl-c3-claude-cli" @anthropic-ai/claude-code@2.1.353
+```
+
+在仓库根目录、用项目 Python 运行以下命令。
+
+| 用途 | 命令 | 说明 |
+|---|---|---|
+| 生成离线测试回合 | `python lift_camera3.py 202` 和 `python c3_offline_scenes.py` | 写入 `outputs/camera3/`，供离线自检使用 |
+| 离线自检 | `python check_rag_three.py` | 检查检索、分数解析和奖励写回，不调用模型 |
+| C3、C4 配对训练 | `python rag_mixed.py --three --start` | C3、C4 各训练种子 0、1。中断后用同一命令恢复 |
+| 配对训练进度 | `python status_rag_three.py` | |
+| C3 五环境自检 | `python c3_five.py --seed 0 --cpu-test` | 用固定假分数跑到第一次梯度更新，并检查断点保存和恢复，不调用模型 |
+| C3 五环境训练 | `python c3_five.py --seed <种子> --start` | 5 个仿真环境和 5 个评分线程，共用一个 SAC 学习器。中断后用同一命令从断点恢复 |
+| 五环境进度 | `python status_c3_five.py <种子>` | |
+
+C3 五环境正式训练需要 CUDA 版 PyTorch 2.7.1+cu126。用 `pip install --target <目录> torch==2.7.1 --index-url https://download.pytorch.org/whl/cu126` 装到虚拟环境旁边的 `torch271cu126` 目录，或 `%LOCALAPPDATA%\RubricRobotRL\torch271cu126`。只有学习器使用 GPU，仿真进程仍用 CPU 版 PyTorch。`--gpu-test` 可在正式训练前检查 GPU。
+
+结果写入 `outputs/rag_three/` 和 `outputs/c3_five/`。断点和评分缓存位于用户目录下的 `PandaLiftLocal`。
+
 ### C3–C5 本地试评（旧版评分项）
 
 先运行 Lift 演示。设置 VLM_HOME 指向本地模型目录（默认 LocalAppData 下的 RubricRobotRL），内含 llama/llama-mtmd-cli.exe 和两个 GGUF 文件。
