@@ -35,3 +35,7 @@
 ## 训练曲线（英文版）
 
 ![C1 training curves](c1_curves_en.png)
+
+## 模型
+
+每个种子目录下的 `model.zip` 是训练结束（1,253,300 步、500,000 次更新）时的 SAC 模型，约 3.6 MB，含策略、评论家和优化器，不含经验池。可用 `stable_baselines3.SAC.load` 读取，用于评估和回放。
