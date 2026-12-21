@@ -19,6 +19,7 @@ from c3_train_10k import (LiftSAC, MODEL, PROMPT, Image, TrainFreq, TrainFrequen
                           Wrapper, cfg, clock, make_env, np, scorer, stamp, torch)
 from lift_sac import evaluate
 from c3_direct import REWARD as C3_REWARD, reward as c3_reward
+from lift_camera3 import FRONT, FRONT_RECORD
 
 C4_GOAL = (rag.HERE/"C4"/"goal.txt").read_text(encoding="ascii").strip()
 CHECK = 50000
@@ -175,10 +176,11 @@ class Stream(Wrapper):
 
 class DirectRagStream(Stream):
     """Batch asynchronous VLM scores before SAC samples replay."""
+    camera={}   # configure() arguments: {} is the shared oblique view, C3 sets lift_camera3.FRONT
     def reset(self, **kwargs):
         from lift_camera3 import configure
         obs=super().reset(**kwargs)
-        configure(self.env.env.sim)
+        configure(self.env.env.sim,**self.camera)
         self.frames=[self.frame()]
         return obs
 
@@ -342,7 +344,7 @@ def run(seed,folder,store,cli,protocol,group="C3",require_resume=False):
         from image_rag.three.score import settings
         config.update(settings(group))
         if group=="C3":
-            config.update(C3_REWARD)
+            config.update(C3_REWARD,camera=FRONT_RECORD)
     if protocol=="rag6" or optimized:
         spec=rag
         if optimized:
@@ -373,6 +375,8 @@ def run(seed,folder,store,cli,protocol,group="C3",require_resume=False):
             score=create_scorer(cli,store,protocol,group)
             cfg.ENV=dict(cfg.ENV,has_offscreen_renderer=True)
             env=(DirectRagStream if direct else Stream)(make_env(seed,"C1"),pool,score)
+            if direct and group=="C3":
+                env.camera=FRONT
             try:
                 paths=sorted(store.glob("resume_*.zip"),key=lambda p:p.stat().st_mtime,reverse=True)
                 if paths:

@@ -2,7 +2,7 @@
 import io
 from gymnasium import Wrapper
 from PIL import Image
-from lift_camera3 import configure
+from lift_camera3 import configure, FRONT
 from c3_direct import score, reward as c3_reward
 
 class DirectRubrics(Wrapper):
@@ -18,7 +18,7 @@ class DirectRubrics(Wrapper):
 
     def reset(self, **kwargs):
         result = self.env.reset(**kwargs)
-        configure(self.env.env.sim)
+        configure(self.env.env.sim, **FRONT)
         self.frames = [self.frame()]
         self.t = 0
         return result

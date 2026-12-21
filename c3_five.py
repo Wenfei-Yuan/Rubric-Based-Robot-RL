@@ -27,7 +27,7 @@ if __name__=="__main__" and "--cpu-test" not in sys.argv:
 
 from c3_full import (DirectRagStream,create_scorer,make_env,LiftSAC,cfg,torch,np,
                      advance,next_step,restore,snapshot,save_json,save_losses,stamp,
-                     evaluate,clock,CHECK,MODEL,C3_REWARD,c3_reward)
+                     evaluate,clock,CHECK,MODEL,C3_REWARD,c3_reward,FRONT,FRONT_RECORD)
 from c3_queue import CLI,STORE
 from image_rag.three.score import settings
 from stable_baselines3.common.vec_env import SubprocVecEnv
@@ -69,6 +69,7 @@ def make_worker(idx,seed,store,test):
         folder.mkdir(parents=True,exist_ok=True)
         score=create_scorer(str(CLI),folder,"rag_three","C3")
     env=Worker(make_env(seed+idx,"C1"),ThreadPoolExecutor(max_workers=1),score)
+    env.camera=FRONT
     env.idx=idx
     return env
 
@@ -123,7 +124,7 @@ def train(seed,folder,store,test,cpu,stop_at=None):
     sac=dict(cfg.SAC,device=device,train_freq=cfg.COLLECT//N)
     if test:
         sac["buffer_size"]=5000
-    config=dict(settings("C3"),**C3_REWARD,seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
+    config=dict(settings("C3"),**C3_REWARD,camera=FRONT_RECORD,seed=seed,env_seeds=list(range(seed,seed+N)),environments=N,
                 policies=1,graders=N,model=MODEL,interval_per_env=100,torch_version=str(torch.__version__),
                 total_steps=cfg.STEPS,warmup=cfg.WARMUP,collect=cfg.COLLECT,updates=cfg.UPDATES,
                 critic_lr=cfg.CRITIC_LR,sac=sac,env=dict(cfg.ENV,has_offscreen_renderer=True),

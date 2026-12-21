@@ -10,13 +10,18 @@ VIEW = (25, 28)
 VIEWS = {"original": None, "20_25": (20,25), "25_28": VIEW, "45_40": (45,40)}
 
 
-def configure(sim, angles=VIEW):
+# C3 grader camera from 2026-12-21: head-on to the table, 15 degrees down, 1.3 m away. C4 keeps VIEW.
+FRONT = dict(angles=(0, 15), look=(-0.1, 0.0, 1.0), distance=1.3)
+FRONT_RECORD = dict(yaw=0, pitch=15, distance=1.3, look=[-0.1, 0.0, 1.0], width=512, height=384)
+
+
+def configure(sim, angles=VIEW, look=(-.03, 0, .93), distance=.65):
     i = sim.model.camera_name2id("agentview")
     yaw, pitch = np.radians(angles)
     z = np.array([np.cos(yaw)*np.cos(pitch), np.sin(yaw)*np.cos(pitch), np.sin(pitch)])
     x = np.array([-np.sin(yaw), np.cos(yaw), 0])
     rot = Rotation.from_matrix(np.column_stack((x, np.cross(z,x), z)))
-    sim.model.cam_pos[i] = [-.03, 0, .93] + .65*z
+    sim.model.cam_pos[i] = np.asarray(look) + distance*z
     sim.model.cam_quat[i] = np.roll(rot.as_quat(), 1)
     sim.forward()
 
