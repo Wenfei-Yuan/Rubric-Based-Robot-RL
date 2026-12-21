@@ -1,5 +1,10 @@
-"""Five independent Panda simulators and Haiku graders, one SAC learner."""
-import os, sys, json, argparse, msvcrt
+"""Five independent Panda simulators and Haiku graders, one SAC learner.
+
+--stop-at N (a multiple of 50,000 total steps) ends the session right after the step-N checkpoint and
+keeps a copy, checkpoint_<N>.zip, that rotation never overwrites. Run --start again, with a larger
+--stop-at or none, to resume from the newest checkpoint. The setting is not part of the configuration.
+"""
+import os, sys, json, argparse, msvcrt, shutil
 from pathlib import Path
 from functools import partial
 from concurrent.futures import ThreadPoolExecutor
@@ -102,7 +107,8 @@ class FiveEnvs(SubprocVecEnv):
         self.applied=self.t
         return metrics
 
-def train(seed,folder,store,test,cpu):
+def train(seed,folder,store,test,cpu,stop_at=None):
+    stop_at=stop_at or cfg.STEPS
     torch.set_num_threads(1)
     device="cpu" if cpu else "cuda:0"
     if not cpu:
@@ -148,8 +154,8 @@ def train(seed,folder,store,test,cpu):
                   policy_device=device,device_name="CPU" if cpu else torch.cuda.get_device_name(0)))
         print(stamp(),"worker PIDs",workers,"learner",os.getpid(),device,flush=True)
         save_losses(folder,state)
-        while vec.t<cfg.STEPS:
-            target,update=next_step(vec.t,cfg.STEPS)
+        while vec.t<stop_at:
+            target,update=next_step(vec.t,stop_at)
             if test and vec.t==0: target=2500
             cycle=clock()
             advance(vec,model,target,update,state)
@@ -165,7 +171,7 @@ def train(seed,folder,store,test,cpu):
             if target%CHECK==0 or (test and target==2500):
                 snapshot(model,vec,state,store)
                 if test:
-                    model,state=restore(store/"resume_0.zip",vec,seed,device=device)
+                    model,state=restore(store/f"resume_{target//CHECK%2}.zip",vec,seed,device=device)
             state["steps_per_env"]=target//N
             state["scores_per_env"]=target//N//100
             state["session_wall_s"]=round(clock()-start,2)
@@ -174,9 +180,16 @@ def train(seed,folder,store,test,cpu):
                 state["mean_s_per_1000_updates"]=round(1000*state["gradient_s"]/state["updates"],3)
             save_json(folder/"progress.json",dict(state,at=stamp()))
             print(stamp(),target,state["queries"],state["updates"],"gradient_s",state.get("gradient_s"),flush=True)
-            if test and update:
+            if test and update and stop_at==cfg.STEPS:
                 print("PASS: 5 workers, one buffer, reset, checkpoint, gradients",flush=True)
                 return
+        if vec.t<cfg.STEPS:
+            # snapshot() has just written this step's resume file. Keep a copy outside the rotation.
+            keep=store/f"checkpoint_{vec.t:07}.zip"
+            shutil.copy2(store/f"resume_{vec.t//CHECK%2}.zip",keep)
+            save_json(folder/f"stopped_{vec.t:07}.json",dict(state,checkpoint=str(keep),stopped=stamp()))
+            print(stamp(),"STOPPED at",vec.t,"checkpoint",keep,flush=True)
+            return
         assert model._n_updates==500000 and state["queries"]==12530
         model.save(folder/"model.zip")
     finally:
@@ -192,7 +205,11 @@ if __name__=="__main__":
     mode.add_argument("--start",action="store_true")
     mode.add_argument("--cpu-test",action="store_true")
     mode.add_argument("--gpu-test",action="store_true")
+    parser.add_argument("--stop-at",type=int,default=cfg.STEPS,
+                        help="total steps at which to save a kept checkpoint and stop (multiple of 50000)")
     args=parser.parse_args()
+    if not (args.stop_at==cfg.STEPS or (0<args.stop_at<cfg.STEPS and args.stop_at%CHECK==0)):
+        parser.error(f"--stop-at must be a multiple of {CHECK} below {cfg.STEPS}, or {cfg.STEPS}")
     tag="train" if args.start else ("test_cpu" if args.cpu_test else "test_gpu")
     folder=HERE/"outputs"/"c3_five"/tag/f"seed_{args.seed}"
     store=STORE/"c3_five"/tag/f"seed_{args.seed}" if args.start else folder/"local"
@@ -200,4 +217,4 @@ if __name__=="__main__":
     with (store/"learner.lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-        train(args.seed,folder,store,not args.start,args.cpu_test)
+        train(args.seed,folder,store,not args.start,args.cpu_test,args.stop_at)

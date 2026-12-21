@@ -156,6 +156,7 @@ npm install --prefix "$env:TEMP\rl-c3-claude-cli" @anthropic-ai/claude-code@2.1.
 | 配对训练进度 | `python status_rag_three.py` | |
 | C3 五环境自检 | `python c3_five.py --seed 0 --cpu-test` | 用固定假分数跑到第一次梯度更新，并检查断点保存和恢复，不调用模型 |
 | C3 五环境训练 | `python c3_five.py --seed <种子> --start` | 5 个仿真环境和 5 个评分线程，共用一个 SAC 学习器。中断后用同一命令从断点恢复 |
+| C3 五环境分段训练 | `python c3_five.py --seed <种子> --start --stop-at 500000` | 跑到总步数 500k（每个环境 100k）时存断点并停下，另存一份不会被轮换覆盖的 `checkpoint_0500000.zip`。之后去掉 `--stop-at` 或换更大的值，用同一命令继续 |
 | 五环境进度 | `python status_c3_five.py <种子>` | |
 
 C3 五环境正式训练需要 CUDA 版 PyTorch 2.7.1+cu126。用 `pip install --target <目录> torch==2.7.1 --index-url https://download.pytorch.org/whl/cu126` 装到虚拟环境旁边的 `torch271cu126` 目录，或 `%LOCALAPPDATA%\RubricRobotRL\torch271cu126`。只有学习器使用 GPU，仿真进程仍用 CPU 版 PyTorch。`--gpu-test` 可在正式训练前检查 GPU。
