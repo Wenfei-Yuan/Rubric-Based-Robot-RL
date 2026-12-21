@@ -45,6 +45,10 @@ Return only [reaching, grasping, success].
 
 With image retrieval, two demonstration frames come first and the target frames become images 3, 4 and 5. The prompt then reads "Target images 3, 4 and 5 show, in order, …" and "From image 3 to image 5, how much closer …". The demonstration's C3 scores are given in the same order.
 
+## Model
+
+Training uses `claude-haiku-5-5` through Claude Code CLI 2.1.353 in print mode (`-p`) with a Claude Pro login. Each request runs with `--effort low`, no tools and no saved session. A reply must contain three numbers in range, or the model is asked again, up to two more times. Full settings are in [RUBRICS.md](../../RUBRICS.md#5-评分模型配置).
+
 ## Reward
 
 ```text
