@@ -230,7 +230,7 @@ def train(seed,group,folder,store,cli,device,stop,graders=1):
             assert state["queries"]==N*(target//N//INTERVAL)
             if update:
                 save_losses(folder,state)
-            if target%CHECK==0 or target==stop or (test and target==2500):
+            if target%CHECK==0 or (target==stop and stop<cfg.STEPS) or (test and target==2500):
                 snapshot(model,vec,state,store)
                 if test:
                     model,state=restore(store/"resume_0.zip",vec,seed,group=group,device=device)
