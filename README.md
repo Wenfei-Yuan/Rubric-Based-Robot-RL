@@ -1,53 +1,79 @@
-# Rubric-Based-Robot-RL
+# Rubric-Based Robot RL: `zhenkai` branch
 
-本项目在 robosuite 的 Panda Lift 任务上比较稀疏奖励、密集奖励和视觉评分。当前已完成 C1/C2 的首轮 SAC 训练与评估，以及 C3–C5 的离线试评。详见[第一轮结果](第一轮结果.md)。
+Can a robot learn from a rubric written in plain English? We train a simulated Franka Panda arm to lift a cube (robosuite *Lift*, SAC) and compare the simulator's sparse and dense rewards with a reward given by a vision-language model (VLM) that looks at camera frames.
 
-在已配置的 Windows 电脑上，可在仓库目录用 PowerShell 执行 `.\run_lift.bat sac_check` 检查强化学习环境。无参数运行则执行预设动作并保存回放。
+This branch holds one set of runs and their raw results: the sparse baseline (C1), the high-frequency VLM runs (C3, graded every 20 steps), one run of a binary VLM reward (C4) and an earlier offline test of VLM grading. The full project, the report and the unified evaluation are on [`main`](https://github.com/Wenfei-Yuan/Rubric-Based-Robot-RL/tree/main).
 
-## 第一步 · 运行 Panda Lift
+[中文说明（旧版）](README_zh.md). The notes inside `results/` are written in Chinese.
 
-在已配置的 Windows 电脑上双击 `run_lift.bat`。第一次运行可能需要等待编译。
-脚本在后台绘制画面，结束后打开 `outputs/lift/lift.gif` 看回放。重复运行会更新同名输出。
+## Results on this branch
 
-在新电脑上使用 Python 3.12，在仓库目录打开 PowerShell，依次执行以下命令。
+| Folder | Reward | Seeds | Training steps | Success (%), this branch's test |
+|---|---|---:|---:|---|
+| [results/C1](results/C1) | Sparse: 1 while the cube is more than 4 cm above the table | 10 (0–9) | 1,253,300 | 0.4 ± 1.3 |
+| [results/C3](results/C3) | VLM rubric, every 20 steps | 3 (0, 5, 10) | 250,000 | 4.7 ± 4.2 (seeds: 8, 6, 0) |
+| [results/C4](results/C4) | VLM yes/no "goal reached", every 100 steps | 1 (0) | 500,000 | 0 (notes only, no model or data files) |
 
-```powershell
-py -3.12 -m venv "$env:LOCALAPPDATA\RubricRobotRL\venv"
-& "$env:LOCALAPPDATA\RubricRobotRL\venv\Scripts\python.exe" -m pip install -r requirements.txt
-.\run_lift.bat
+**This branch's test:** 50 episodes, evaluation seed 20001, deterministic actions, robosuite's original success rule (cube centre more than 4 cm above the table). Values are mean ± sample SD across seeds.
+
+### The same C1 and C3 policies under the unified test on `main`
+
+The report uses a different test: 100 shared start states, where an episode succeeds if the cube's lowest point ever rises **more than 0 mm** above the table.
+
+| Policy | Success (%), 0 mm rule | Success (%), 4 cm rule |
+|---|---|---|
+| C1 Sparse (10 seeds) | 6.9 ± 16.7 | 0.7 |
+| C3, every 20 steps (3 seeds) | 37.7 ± 40.8 (seeds: 32, 81, 0) | 4.0 |
+
+The two tables differ because of the success rule and the number of episodes. A lift under the 0 mm rule can last a single step. For C2 (dense reward) and C3 graded every 100 steps, see `main`.
+
+## The VLM reward (C3)
+
+The VLM (`claude-haiku-5-5`, low effort, through the Claude Code command-line client) receives two retrieved example frames and three frames from t−20, t−10 and t, and answers:
+
+| Criterion | Score | Question |
+|---|---|---|
+| Reaching | −1 to 1 | Did the gripper move closer to or farther from the cube? |
+| Grasping | 0 or 1 | Is the gripper grasping the cube? |
+| Success | 0 or 1 | Has the cube been lifted off the table? |
+
+The reward is 100 if Success is 1, otherwise 10 × Reaching + 40 × Grasping. Steps that are not graded get 0, and the simulator reward is never added. The graded frames come from a front camera. The retrieved example frames come from an oblique camera.
+
+![C3 training reward for seeds 0, 5 and 10](results/C3/c3_seeds_reward.png)
+
+## Things to keep in mind
+
+- Three C3 seeds differ widely, so these results are preliminary. We make no claim of statistical significance.
+- Successful C3 episodes were brief. None held the cube stably.
+- The VLM's grades did not always match the simulator. Seed 10 received 98 "lifted" grades in training and scored 0 in the test.
+- Seed 10 stopped at about 80,000 steps after malformed VLM replies. It was resumed from the 50,000-step checkpoint with the retry logic extended.
+- Training curves had not levelled off at 250,000 steps.
+
+## Files
+
+Each C1 seed folder holds `config.json`, `result.json`, `evaluation.csv`, `train.monitor.csv`, `starts.npy` and `model.zip`. Each C3 seed (seed 0 at the top level, seeds 5 and 10 in subfolders) holds:
+
+| File | Content |
+|---|---|
+| `config.json` | Run settings |
+| `scores.csv` | Every VLM grade |
+| `training_loss.csv` | SAC losses |
+| `evaluation_0250000.csv`, `eval_0250000.json` | The 50 test episodes and their summary |
+| `model_0250000.zip` | Final SAC model |
+
+Models load with `stable_baselines3.SAC.load`. They contain Python-serialised objects, so load them only if you trust the source.
+
+[results/qwen_scoring](results/qwen_scoring) records an offline test of an open VLM (Qwen3-VL-4B) as a grader. No policy was trained with those scores.
+
+## Running C3
+
+[results/C3/c3_fast.py](results/C3/c3_fast.py) builds on the training code on `main`, so it does not run from this branch alone. Install the requirements as described in the `main` README, then from a `main` checkout:
+
+```bash
+git show origin/zhenkai:results/C3/c3_fast.py > c3_fast.py
+git checkout c3b2bd9 -- c3_full.py
+python c3_fast.py --group C3 --seed 0 --cli "$(which claude)" \
+  --folder outputs/c3f_s0 --store ~/c3f_s0 --stop-at 250000
 ```
 
-1. 创建独立的 Python 环境，让项目的依赖与其他程序隔离。
-2. 安装 robosuite 机器人任务库、MuJoCo 物理引擎和图像处理依赖。
-3. 运行一次预设动作示范。脚本使用模拟器提供的方块位置，尚未训练 SAC，也没有调用视觉模型。
-
-请将环境放在全英文路径下。此电脑测试时，MuJoCo 3.3.7 在含中文的路径下未能加载 Panda 模型。启动器优先使用仓库内的 .venv，再依次查找本机 Codex 安装位置和 LocalAppData 下的项目环境。请在正常 Windows 桌面运行，以便相机使用 OpenGL。
-
-## 如何检查结果
-
-打开 `outputs/lift/`，依次查看 approach、lower、grasp、lift 四张 PNG 图片。
-`steps.csv` 的每一行对应一次动作，记录步数、阶段、方块中心高度、夹爪参考点高度（米）、官方稀疏奖励和成功标记。
-最后一行的 success 为 1 表示方块达到官方要求的高度。一次脚本示范不能用来估计学习算法的成功率。
-
-## 第二步 · 验证 SAC 训练
-
-PyTorch 负责更新神经网络，Gymnasium 负责把 Lift 的观察、动作和奖励传给算法，Stable-Baselines3 提供 SAC 实现。
-运行 `sac_check.py` 时使用 CPU 和官方密集奖励。前 64 步随机探索，之后开始更新模型，总计 200 步。
-程序会检查策略参数发生变化，把模型写入 `outputs/sac_check.zip`，再加载并核对同一状态下的确定性动作。
-看到 PASS 表示训练和保存流程正常。该模型仅供测试，不能用作正式实验结果。
-
-## C1 / C2 第一轮
-
-在仓库目录运行 `./start_baselines.ps1` 启动四个后台进程，分别处理两组的奇偶种子。已完成的模型会跳过，中断的种子从头重跑。
-每组独立训练种子 0–9，每个种子 10,000 步，每回合 100 步。C1 为官方稀疏奖励，C2 为官方密集奖励。
-SAC 使用 60 维状态、7 维动作、两层各 64 单元的网络、500 步预热、64 条样本的小批量，其他设置见 baselines.py。
-
-每个模型在全新稀疏奖励环境中用确定性动作评估 10 个回合。评估随机数生成器从 10001 开始，所有模型共享相同起点序列。一个回合内任一步达到官方高度即计成功。
-在项目 Python 环境运行 `python summarize_baselines.py`，检查各模型初始观测的哈希值并生成 `outputs/baselines_10k/summary.csv`。
-各运行目录下 training.csv 记录训练表现，rollouts.csv 记录独立评估，model.zip 和 replay.pkl 保存策略与经验。两组训练回报的数值尺度不同，请用评估成功率比较。
-
-## C3–C5 本地试评
-
-先运行 Lift 演示。设置 VLM_HOME 指向本地模型目录（默认 LocalAppData 下的 RubricRobotRL），内含 llama/llama-mtmd-cli.exe 和两个 GGUF 文件。
-使用 llama.cpp b13465 Vulkan 和 Qwen/Qwen3-VL-4B-Instruct-GGUF 的 Q4_K_M 权重、Q8_0 视觉投影。
-用项目环境的 Python 执行 `python vlm_check.py` 直接评分，执行 `python vlm_check.py --evidence` 先描述画面再评分。每个片段取四帧，三组使用相同画面，单独提问，分项等权。两段来自同一次演示，只用于调试。
+It needs a logged-in Claude Code client, and one seed makes about 12,700 VLM calls. Our runs were on Ubuntu with CPU training and a small local Linux compatibility patch that is not in this repository. VLM replies are not deterministic, so a repeated run will differ.
