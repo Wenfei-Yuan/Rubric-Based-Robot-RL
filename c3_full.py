@@ -96,7 +96,11 @@ def create_scorer(cli, store, protocol, group="C3"):
                     j["score"]=c3_reward(j["scores"])  # a cached call may predate the current C3 reward
                 return j
         if direct:
-            from image_rag.three.score import reference_for as retrieve_three
+            # C3 grades front-camera frames, so it retrieves front-camera demonstrations; C4 stays oblique.
+            if group=="C3":
+                from image_rag.three.front import reference_for as retrieve_three
+            else:
+                from image_rag.three.score import reference_for as retrieve_three
             ref=retrieve_three(frames,group)
         elif protocol.startswith("rag6_"):
             ref=candidate(frames,group,version)
@@ -341,10 +345,12 @@ def run(seed,folder,store,cli,protocol,group="C3",require_resume=False):
                 steps=cfg.STEPS,sac=cfg.SAC,env=cfg.ENV,critic_lr=cfg.CRITIC_LR,
                 warmup=cfg.WARMUP,query_workers=2,eval_seed=cfg.EVAL_SEED,episodes=cfg.ROLLOUTS)
     if direct:
-        from image_rag.three.score import settings
-        config.update(settings(group))
         if group=="C3":
-            config.update(C3_REWARD,camera=FRONT_RECORD)
+            from image_rag.three.front import settings
+            config.update(settings(group),**C3_REWARD,camera=FRONT_RECORD)
+        else:
+            from image_rag.three.score import settings
+            config.update(settings(group))
     if protocol=="rag6" or optimized:
         spec=rag
         if optimized:

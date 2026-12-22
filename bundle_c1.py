@@ -107,7 +107,7 @@ def main():
                     metadata={"kernelspec": {"name": "python3", "display_name": "Python 3"}})
     nb = SHARE / "C1_Colab.ipynb"
     nb.write_text(json.dumps(notebook, ensure_ascii=False, indent=1), encoding="utf-8")
-    readme = (ROOT / "README.md").read_text(encoding="utf-8").split("## 从仓库生成队友交付包")[0]
+    readme = (ROOT / "README_zh.md").read_text(encoding="utf-8").split("## 从仓库生成队友交付包")[0]
     with ZipFile(SHARE / "Lift_C1.zip", "w", compression=ZIP_DEFLATED) as z:
         z.writestr("README.md", readme)
         for name in FILES + ("start_baselines.ps1",):

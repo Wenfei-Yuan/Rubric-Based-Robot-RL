@@ -1,0 +1,3 @@
+seed,episodes,judgements,judged_lift,judged_grasp,off_table_at_query,judged_and_off,judged_and_off_in_window,judged_gap_over_1mm,episodes_off_table,captured_100,captured_20,off_episodes_first_half,judged_lift_first_half,off_episodes_second_half,judged_lift_second_half
+195546116,2000,10000,320,1603,50,1,63,0,1146,48,221,621,95,525,225
+871736222,2000,10000,172,792,29,0,23,0,1036,28,159,589,36,447,136

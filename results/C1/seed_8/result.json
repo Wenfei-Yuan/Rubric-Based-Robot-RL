@@ -1,0 +1,18 @@
+{
+  "group": "C1",
+  "reward_shaping": false,
+  "seed": 8,
+  "steps": 1253300,
+  "updates": 500000,
+  "warmup_seconds": 10.360275188009837,
+  "train_seconds": 8602.653087602012,
+  "lr_actor_critic_alpha": [
+    0.001,
+    0.0005,
+    0.001
+  ],
+  "eval_seed": 20001,
+  "episodes": 50,
+  "success_rate": 0,
+  "mean_return": 0.0
+}

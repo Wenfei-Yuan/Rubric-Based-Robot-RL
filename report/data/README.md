@@ -1,19 +1,17 @@
-# 统一测试结果（每个策略 100 回合）
+# Evaluation and training data
 
-26 个策略，共 2,600 回合。评估种子 20001，所有策略使用相同的 100 个初始状态，每回合 500 步，确定性动作，CPU。测试不调用视觉模型。
+40 policies, 100 test episodes each (4,000 in total). Evaluation seed 20001, the same 100 starts for every policy, 500 steps, deterministic actions, CPU, no VLM. An episode succeeds if the cube's lowest point rises more than 0 mm above the table after first touching it.
 
-成功标准：方块首次接触桌面后，最低点只要有一步高于桌面 0 mm 即成功。
+Group names: `C1` sparse, `C2` dense, `slow` C3-Low, `early` C3-Low at 250,000 steps, `fast` C3-High.
 
-| 组 | 训练步数 | 种子数 | 成功率 | C1 Return | C2 Return |
-|---|---:|---:|---:|---:|---:|
-| C1 稀疏（`C1`） | 1,253,300 | 10 | 6.9% | 0.19 | 3.1 |
-| C2 密集（`C2`） | 1,253,300 | 10 | 96.5% | 353.7 | 385.8 |
-| C3 每 100 步评分（`slow`） | 1,253,300 | 2 | 26.0% | 0.76 | 66.3 |
-| C3 每 100 步评分，25 万步检查点（`early`） | 250,000 | 3 | 17.3% | 0.41 | 4.9 |
-| C3 每 20 步评分（`fast`） | 250,000 | 1 | 32.0% | 1.87 | 8.5 |
-
-- `evaluation.csv`：每行一个回合，含初始状态哈希和模型 SHA-256。`clear_steps` 为离桌步数，`clear_dense` 为按 0 mm 标准计算的 C2 Return，`native_*` 为环境原版 4 cm 标准。
-- `per_seed.csv`：每行一个策略。`summary.csv`：各组均值与跨种子样本标准差（`_sd`）。`*_4cm` 列为原版 4 cm 标准。
-- `starts.npy`：100 个初始状态。
-
-![各组对比](../figures/comparison.png)
+| File | Content |
+|---|---|
+| `evaluation.csv` | One row per test episode, with start hash and model SHA-256. `clear_steps` = steps off the table, `clear_dense` = C2 return with the 0 mm rule, `native_*` = robosuite's original 4 cm rule |
+| `per_seed.csv`, `summary.csv` | One row per policy; mean and sample SD (`_sd`) per group. `*_4cm` columns use the original rule |
+| `starts.npy` | The 100 initial observations |
+| `baseline_training.csv` | Training return of every C1 and C2 episode |
+| `c3_scores.csv` | All grades of C3-Low seeds 195546116 and 871736222 and of C3-High seeds 0, 5 and 10 |
+| `c3_low_rewards.csv` | Rewards of C3-Low seeds 0-5, steps 250,001 to 1,250,000 |
+| `training_audit.csv`, `grader_distance.csv`, `grasp_distance.csv`, `reaching_confusion.csv` | VLM grades compared with simulator state (two C3-Low seeds) |
+| `grader_cost.csv` | VLM calls, latency and API-equivalent cost |
+| `timing_episode.csv` | Cube clearance in the episode of Figure 5 |

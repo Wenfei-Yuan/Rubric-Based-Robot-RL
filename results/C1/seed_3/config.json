@@ -1,0 +1,44 @@
+{
+  "group": "C1",
+  "env": {
+    "env_name": "Lift",
+    "robots": "Panda",
+    "control_freq": 20,
+    "horizon": 500,
+    "reward_scale": 1.0,
+    "use_object_obs": true,
+    "use_camera_obs": false,
+    "has_renderer": false,
+    "has_offscreen_renderer": false,
+    "hard_reset": false,
+    "ignore_done": false,
+    "reward_shaping": false
+  },
+  "controller": "OSC_POSE",
+  "sac": {
+    "policy": "MlpPolicy",
+    "device": "cpu",
+    "policy_kwargs": {
+      "net_arch": [
+        256,
+        256
+      ]
+    },
+    "learning_rate": 0.001,
+    "batch_size": 128,
+    "buffer_size": 1000000,
+    "gamma": 0.99,
+    "tau": 0.005,
+    "ent_coef": "auto",
+    "target_entropy": "auto",
+    "learning_starts": 3300,
+    "train_freq": 2500,
+    "gradient_steps": 1000,
+    "target_update_interval": 5
+  },
+  "critic_lr": 0.0005,
+  "epochs": 500,
+  "steps": 1253300,
+  "eval_seed": 20001,
+  "episodes": 50
+}

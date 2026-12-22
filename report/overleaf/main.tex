@@ -1,0 +1,493 @@
+\documentclass[11pt,letterpaper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage{lmodern,microtype}
+\usepackage[margin=1in]{geometry}
+\usepackage{amsmath,amssymb,array,tabularx}
+\usepackage{booktabs,graphicx,xcolor,caption,listings}
+\usepackage{tikz}
+\usetikzlibrary{positioning,arrows.meta}
+\usepackage{xurl}
+\usepackage[hidelinks]{hyperref}
+\usepackage{enumitem}
+\setlength{\parskip}{5pt}
+\setlength{\parindent}{1.2em}
+\linespread{1.04}
+\setlength{\emergencystretch}{1.5em}
+\setlist[itemize]{leftmargin=1.4em,itemsep=3pt,topsep=3pt}
+\renewcommand{\labelitemi}{\ensuremath{\bullet}}
+\setlength{\tabcolsep}{5pt}
+\renewcommand{\arraystretch}{1.16}
+\newcolumntype{Y}{>{\raggedright\arraybackslash}X}
+\captionsetup{font=small,labelfont=bf}
+\graphicspath{{figures/}}
+\lstset{basicstyle=\ttfamily\footnotesize,breaklines=true,columns=fullflexible,frame=single,
+  rulecolor=\color{black!25},xleftmargin=4pt,xrightmargin=4pt,keepspaces=true}
+
+\title{Evaluating Rubric-Based Visual Rewards\\for Robot Reinforcement Learning}
+\author{Wenfei Yuan; Zhenkai Gao}
+\date{}
+
+\begin{document}
+\maketitle
+\vspace{-1.5em}
+\begin{abstract}
+\noindent
+A robot that learns by trial and error needs a reward: a number that tells it how well it is doing. Sparse end-of-task rewards provide little early guidance, while dense, step-by-step rewards require hand-crafted equations and exact physical measurements. We investigate a third approach: using a plain-language task rubric and letting a vision-language model (VLM) grade camera frames as the sole training reward. On a simulated cube-lifting task, grading every 100 control steps yields an 11.8\% mean success rate, somewhat above a sparse reward (6.9\%) but far below a hand-engineered dense reward (96.5\%), with large differences between training seeds. Evaluated post hoc under the dense reward, the VLM-trained policies score 24.7 points per episode versus 3.1 for sparse-reward policies. Increasing the grading frequency fivefold under the same total VLM call budget raises mean success to 37.7\%, although individual seeds range from 0\% to 81\%. Training log analysis suggests that grading accuracy still has room to improve: of the 492 instances where the VLM reported a lifted cube, the cube was off the table in only one scored frame. Plain-language rubrics can therefore reduce manual reward engineering, with grading frequency and accuracy remaining the main factors to address next.
+\end{abstract}
+
+\section{Introduction}
+\label{sec:intro}
+
+In reinforcement learning (RL), a robot is not told which movements to make. It tries actions, receives a numerical reward after each one, and gradually shifts towards behaviour that collects more reward. The reward is the only place where the designer states what the robot should achieve, so its design largely decides whether learning works. Two standard designs sit at opposite ends of a trade-off.
+
+\paragraph{Sparse rewards are easy to write but hard to learn from.} A sparse reward pays out only when the task is complete, for example 1 when the cube is lifted and 0 otherwise. It needs a single rule. However, an untrained robot moves almost at random and may practice for hours without completing the task even once. While every attempt scores zero, nothing distinguishes a near miss from a hopeless one.
+
+\paragraph{Dense rewards are easy to learn from but hard to write.} A dense reward also pays for intermediate progress, such as moving the gripper towards the cube or closing the fingers around it. This usually speeds up learning considerably, at a price:
+\begin{itemize}
+  \item It needs exact physical quantities, such as the distance between gripper and object, the object's height and the contact state. A simulator provides them for free. A real robot often cannot measure them reliably.
+  \item Someone must design the equations, the weights and the relation between stages, and must repeat this work when the task changes.
+  \item Many practical tasks offer no accurate signal at every control step.
+\end{itemize}
+We refer to this effort and this dependence on physical state as the \emph{reward engineering cost}.
+
+\paragraph{Our approach: grade the video with a rubric.} People can watch a robot and tell whether it is approaching an object, holding it or has finished the job. Vision-language models, which take images and text as input and answer in text, may be able to do the same. We write a three-item rubric in plain English, show the VLM a few camera frames, and convert its answers into a reward. No distance, height or contact measurement enters this reward.
+
+Our aim is not to beat the dense reward. It uses privileged information and serves as a reference for what is achievable under ideal conditions. We ask three questions, each following from the one before:
+\begin{description}[leftmargin=2.6em,labelwidth=2.2em]
+  \item[RQ1] Can VLM-based rubric rewards improve learning over sparse rewards?
+  \item[RQ2] How close can VLM-based rewards get to manually engineered dense rewards?
+  \item[RQ3] How does reward frequency affect learning under a limited VLM query budget?
+\end{description}
+
+\paragraph{Contributions.} We (i) train manipulation policies whose only reward comes from a VLM applying a natural-language rubric, (ii) evaluate all policies on the same 100 test situations with success rate \emph{and} with the two conventional reward functions, (iii) compare two feedback frequencies at an almost identical number of VLM grades, and (iv) check the VLM's grades against the simulator to see what the robot was actually rewarded for.
+
+\section{Background and Related Work}
+\label{sec:background}
+
+\paragraph{Reinforcement learning in brief.} At each \emph{control step} $t$ the robot observes a state $s_t$, takes an action $a_t$ and receives a reward $r_t$. A \emph{policy} $\pi$ maps states to actions. An \emph{episode} is one attempt at the task, and its \emph{return} is the sum of rewards collected in it. Training searches for a policy with a high expected discounted return $\mathbb{E}\big[\sum_t \gamma^{t} r_t\big]$, where $\gamma<1$ gives later rewards slightly less weight. Because training involves chance, it is repeated from different random \emph{seeds}. Each seed yields one independently trained policy.
+
+\paragraph{Soft Actor-Critic.} We use Soft Actor-Critic (SAC)~\cite{haarnoja2018sac}, a widely used algorithm for continuous robot control. An \emph{actor} network proposes actions and two \emph{critic} networks estimate how much reward will follow. Past experience is kept in a \emph{replay buffer} and reused many times. SAC also rewards some randomness in its actions, which encourages exploration. The buffer is convenient for our purpose: the robot can continue to move while the VLM is still grading, and we fill in the reward before the learner uses that experience.
+
+\paragraph{Reward shaping and misalignment.} Adding intermediate rewards is known as shaping. Potential-based shaping preserves the optimal policy~\cite{ng1999shaping}, but general dense rewards carry no such guarantee. When a reward can be collected without doing the intended task, a learning agent may do exactly that~\cite{amodei2016concrete}. This risk applies equally to rewards produced by a model.
+
+\paragraph{Foundation models as reward sources.} Several studies use pretrained models to reduce reward engineering. Rocamonde et al.~\cite{rocamonde2024vlmrm} use the similarity between an image and a sentence as a reward. FuRL~\cite{fu2024furl} combines such similarity scores with sparse task rewards and addresses their misalignment. RL-VLM-F~\cite{wang2024rlvlmf} asks a VLM which of two images better matches a goal and trains a reward model on the answers. Eureka~\cite{ma2024eureka} has a language model write reward code, which still relies on simulator state. In language-model training, Rubrics as Rewards~\cite{gunjal2025rubrics} turns explicit written criteria into a reward. We bring the rubric idea to robot control: a frozen, general-purpose VLM answers three explicit questions, and its answers are the entire reward.
+
+\section{Method}
+\label{sec:method}
+
+\subsection{Task and learning algorithm}
+
+We use the \emph{Lift} task from robosuite~\cite{zhu2020robosuite}, which runs on the MuJoCo physics simulator~\cite{todorov2012mujoco}. A Franka Emika Panda arm with a two-finger gripper stands behind a table with a red cube roughly 4\,cm wide (Figure~\ref{fig:views}). The cube's position varies slightly at the start of every episode. The robot has 500 control steps at 20\,Hz, which is 25 seconds, to pick it up. Episodes always run to the time limit.
+
+The policy reads a 60-dimensional state vector, containing the robot's joint and gripper readings and the cube's pose, and outputs a 7-dimensional action: three translations, three rotations and the gripper command. All conditions use the Stable-Baselines3 implementation of SAC~\cite{raffin2021sb3} with the same network sizes, learning rates and number of updates per environment step (Appendix~\ref{app:hyper}).
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=.31\linewidth]{view_0.png}\hfill
+  \includegraphics[width=.31\linewidth]{view_200.png}\hfill
+  \includegraphics[width=.31\linewidth]{view_400.png}
+  \caption{The Lift task through the front camera used for grading, shown on a scripted demonstration: start position (left), grasped cube (centre) and lifted cube (right). The images are cropped here. The VLM receives the full $512\times384$ frames.}
+  \label{fig:views}
+\end{figure}
+
+\subsection{Three reward designs}
+
+Table~\ref{tab:rewards} summarises the conditions.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The three reward designs. ``Privileged state'' means exact simulator measurements such as object height.}
+  \label{tab:rewards}
+  \begin{tabularx}{\linewidth}{@{}Ycccc@{}}
+    \toprule
+     & \textbf{C1 Sparse} & \textbf{C2 Dense} & \textbf{C3 VLM} \\
+    \midrule
+    Source of the reward & Simulator & Simulator & VLM \\
+    Signal for task success & Yes & Yes & Yes \\
+    Feedback on intermediate progress & No & Yes & Yes \\
+    Privileged state needed for the reward & Yes, success check & Yes & No \\
+    Physical reward equation needed & No & Yes & No \\
+    Natural-language rubric & No & No & Yes \\
+    Reward given & Every step & Every step & Every 100 steps\textsuperscript{*} \\
+    \bottomrule
+    \multicolumn{4}{@{}l@{}}{\footnotesize\textsuperscript{*}Every 20 steps in the follow-up experiment (Section~\ref{sec:followup}).}
+  \end{tabularx}
+\end{table}
+
+\paragraph{C1, sparse.} The standard robosuite reward is 1 at every step on which the cube's centre is more than 4\,cm above the table, and 0 otherwise.
+
+\paragraph{C2, dense.} The standard robosuite shaped reward adds partial credit for approaching and grasping. With $d_t$ the distance in metres between gripper and cube,
+\begin{equation}
+  r^{\mathrm{dense}}_t =
+  \begin{cases}
+    1, & \text{if the cube is lifted},\\[2pt]
+    \dfrac{\big(1-\tanh(10\,d_t)\big) + 0.25\,\mathbf{1}[\text{cube grasped}]}{2.25}, & \text{otherwise.}
+  \end{cases}
+  \label{eq:dense}
+\end{equation}
+This is the type of equation we would like to avoid writing. Staying next to the cube earns up to $1/2.25\approx0.44$ per step, a grasp raises this to about 0.56, and a lift earns 1.
+
+\paragraph{C3, VLM rubric.} The VLM answers the three questions in Table~\ref{tab:rubric}. If it reports success, the robot receives 100. Otherwise the first two items are combined:
+\begin{equation}
+  R_{\mathrm{VLM}} =
+  \begin{cases}
+    100, & \text{if Success}=1,\\
+    10\,R_{\mathrm{reach}} + 40\,R_{\mathrm{grasp}}, & \text{otherwise.}
+  \end{cases}
+  \label{eq:vlm}
+\end{equation}
+The weights make each stage worth clearly more than the previous one. The negative range of the reaching item discourages the robot from collecting points by moving back and forth, because moving away costs as much as approaching gains. All steps between two gradings receive a reward of 0. The simulator's own reward is never added.
+
+\begin{table}[t]
+  \centering\small
+  \caption{The rubric. The complete prompt is reproduced in Appendix~\ref{app:prompt}.}
+  \label{tab:rubric}
+  \begin{tabularx}{\linewidth}{@{}llY@{}}
+    \toprule
+    \textbf{Criterion} & \textbf{Score} & \textbf{Question put to the VLM} \\
+    \midrule
+    Reaching & $-1$ to $1$ & How much closer to or farther from the red cube has the gripper moved between the first and last frame? \\
+    Grasping & 0 or 1 & Is the gripper currently grasping the red cube? \\
+    Success & 0 or 1 & Has the robot successfully lifted the red cube off the table? \\
+    \bottomrule
+  \end{tabularx}
+\end{table}
+
+\subsection{The grading pipeline}
+\label{sec:pipeline}
+
+Figure~\ref{fig:pipeline} shows how a grade becomes a reward. Five copies of the simulator run in parallel and feed one learner. At each grading step $t$ the following happens in every copy:
+\begin{enumerate}
+  \item Three frames are rendered: the previous grading step, the midpoint and the current step ($t-100$, $t-50$, $t$).
+  \item A pair of frames from a small library of 20 labelled examples is retrieved. The examples come from four scripted demonstrations. The closest pair is selected by pixel difference and by the position of the red region in the image. Simulator state is not used.
+  \item The two example frames with their scores, the three current frames and the rubric are sent to the VLM, Claude Haiku~5.5 (\texttt{claude-haiku-5-5}), which replies with three numbers.
+  \item Equation~\eqref{eq:vlm} converts the reply into a reward, which is written into the replay buffer at step $t$.
+\end{enumerate}
+Grading runs in the background while the robot moves on. Before each round of network updates, the learner waits until all outstanding grades have arrived, so it never trains on missing rewards.
+
+\begin{figure}[t]
+  \centering
+  \begin{tikzpicture}[font=\small,>=Latex,node distance=7mm and 9mm,
+    box/.style={draw=black!45,rounded corners=2pt,align=center,minimum height=11mm,inner sep=5pt,fill=black!3},
+    vis/.style={box,fill=teal!12,draw=teal!70!black}]
+    \node[box] (sim) {5 simulators\\\footnotesize(Panda Lift)};
+    \node[vis,right=of sim] (fr) {3 current frames\\\footnotesize every 100 steps};
+    \node[vis,right=of fr] (vlm) {VLM grader\\\footnotesize applies the rubric};
+    \node[vis,right=of vlm] (rew) {Reward\\\footnotesize Eq.~\eqref{eq:vlm}};
+    \node[vis,above=of vlm] (ref) {2 retrieved example frames\\\footnotesize with known scores};
+    \node[box,below=of rew] (buf) {Replay buffer};
+    \node[box,below=of fr] (sac) {SAC learner\\\footnotesize actor and critics};
+    \draw[->] (sim)--(fr); \draw[->] (fr)--(vlm); \draw[->] (ref)--(vlm); \draw[->] (vlm)--(rew);
+    \draw[->] (rew)--(buf); \draw[->] (buf)--(sac);
+    \draw[->] (sac.west)-|(sim.south) node[pos=.25,below,font=\footnotesize]{actions};
+    \draw[->] ([xshift=-5mm]sim.south) -- ++(0,-25mm) -| (buf.south) node[pos=.25,below,font=\footnotesize]{states and actions};
+  \end{tikzpicture}
+  \caption{Training with a VLM rubric. The shaded path replaces the physical reward equation. The policy itself still observes simulator states, not images.}
+  \label{fig:pipeline}
+\end{figure}
+
+
+\subsection{Experimental setup}
+\label{sec:setup}
+
+Table~\ref{tab:setup} lists the runs. The first three rows form the main experiment. The last row is a follow-up motivated by its results. Because VLM inference consumes a limited quota, C3 has fewer seeds. We report every run of the final C3 configuration that finished its budget. Two more C3-Low seeds had been started but had not finished (600,800 and 88,300 steps) when we wrote this report. They have no final policy and are excluded from the main results.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Experimental setup. A gradient update is one adjustment of the networks. VLM grades are per seed.}
+  \label{tab:setup}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    \textbf{Condition} & \textbf{Steps} & \textbf{Seeds} & \textbf{Updates} & \textbf{Interval} & \textbf{VLM grades} \\
+    \midrule
+    C1 Sparse & 1,253,300 & 10 & 500,000 & 1 & 0 \\
+    C2 Dense & 1,253,300 & 10 & 500,000 & 1 & 0 \\
+    C3-Low & 1,253,300 & 8 & 500,000 & 100 & 12,530 \\
+    \midrule
+    C3-High (follow-up) & 250,000 & 3 & 98,000 & 20 & 12,500 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+
+\subsection{Evaluation protocol}
+\label{sec:evalprotocol}
+
+Returns under different rewards are not comparable, so all trained policies take the same external test. We freeze the networks and switch off exploration noise (a \emph{deterministic} policy). Each policy then plays the same 100 episodes, starting from the same 100 initial states, for 500 steps each. No VLM is involved. We record three quantities on the same trajectories.
+
+\begin{description}[leftmargin=1.2em,style=nextline]
+  \item[Success rate] The share of episodes in which the cube leaves the table at least once. After the cube has first settled on the table, we compute the height of its lowest point at every step. The episode succeeds if this clearance ever exceeds 0\,mm. This matches the rubric's wording, ``lifted off the table''.
+  \item[C1 return] The average number of steps per episode with the cube off the table, from 0 to 500. This is the sparse reward with the same 0\,mm rule, and it measures how long a lift is maintained.
+  \item[C2 return] The dense reward of Equation~\eqref{eq:dense} summed over the episode, also with the 0\,mm rule for ``lifted''. It gives credit for approaching and grasping even without a lift.
+\end{description}
+
+The original robosuite rule requires the cube's centre to rise 4\,cm above the table. C1 and C2 were trained with that rule. We changed the rule only for evaluation, identically for all policies. We first average the 100 episodes of each policy and then report the mean and the sample standard deviation (SD) \emph{across training seeds}. The number of seeds, not the number of episodes, is the number of independent repetitions.
+
+\section{Results}
+\label{sec:results}
+
+\subsection{Training curves: is the robot learning?}
+\label{sec:curves}
+
+Figure~\ref{fig:curves} shows the return during training, each condition measured in its own reward.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{training_curves.pdf}
+  \caption{Return per training episode, averaged over the latest 100 episodes. Solid lines show the mean over seeds and shaded bands $\pm1$ SD across seeds (cut off at zero in (a) and (b), where negative returns are impossible). Thin lines in (c) are the eight individual seeds. Their mean and band start at 0.3 million steps, because complete early grades were available for only two seeds. The vertical scales differ because the rewards differ, so heights must not be compared between panels.}
+  \label{fig:curves}
+\end{figure}
+
+\textbf{C1} stays at essentially zero. In 25,060 training episodes across ten seeds, only 24 reached the 4\,cm height that earns a reward. The learner had almost nothing to learn from.
+
+\textbf{C2} rises quickly and then more slowly, reaching a mean return of 378 over the last 100 episodes. Feedback at every step gives a steady direction of improvement, although the wide band shows that some seeds do much better than others.
+
+\textbf{C3-Low} rises on average from about 14 at 0.3 million steps to 40 at the end, confirming that the learner finds behaviors the VLM rewards more highly. The curve is still noisy and trending upward at the end, leaving room for further improvement if not for the cost of VLM inference limiting longer training.
+
+This raises the central question of the evaluation. A higher VLM return means that the \emph{grader} is more satisfied. Has the robot actually learned to lift the cube?
+
+\subsection{Comparison with the baselines}
+\label{sec:comparison}
+
+\begin{table}[t]
+  \centering\small
+  \caption{Main results. Every policy is tested on the same 100 episodes and scored with all three measures. Values are mean $\pm$ SD across training seeds. Higher is better.}
+  \label{tab:main}
+  \begin{tabular}{@{}lrrrrr@{}}
+    \toprule
+    \textbf{Trained policy} & \textbf{Seeds} & \textbf{Episodes} & \textbf{Success rate (\%)} & \textbf{C1 return} & \textbf{C2 return} \\
+    \midrule
+    C1 Sparse & 10 & 1,000 & 6.9 $\pm$ 16.7 & 0.19 $\pm$ 0.52 & 3.1 $\pm$ 5.6 \\
+    C2 Dense & 10 & 1,000 & 96.5 $\pm$ 6.1 & 353.7 $\pm$ 80.2 & 385.8 $\pm$ 61.3 \\
+    C3-Low (VLM) & 8 & 800 & 11.8 $\pm$ 11.8 & 0.67 $\pm$ 1.11 & 24.7 $\pm$ 32.3 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{comparison.pdf}
+  \caption{The results of Table~\ref{tab:main}. Bars show the mean over seeds, whiskers $\pm1$ SD and dots the individual trained policies.}
+  \label{fig:comparison}
+\end{figure}
+
+Table~\ref{tab:main} and Figure~\ref{fig:comparison} show the results of the common test.
+
+\paragraph{RQ1: VLM rubric versus sparse reward.} C3-Low lifted the cube off the table in 11.8\% of episodes, C1 in 6.9\%. The seeds behind these averages behave differently. Eight of the ten C1 policies never lifted the cube in 100 episodes. The other two reached 52\% and 17\%. Among the eight C3-Low policies, five lifted it, in 5\% to 29\% of episodes, and three never did. A VLM-trained policy was thus more likely to learn some lifting, but the difference in mean success is small compared with the variation between seeds, and the best single policy of the two groups came from the sparse reward. As a reference point, ten sparse-reward policies stopped after only 10,000 steps succeeded in 2 of 1,000 episodes.
+
+The difference is clearer in the C2 return: 24.7 for C3-Low against 3.1 for C1. Three C3-Low policies (92.5, 42.1 and 40.0) score higher than every C1 policy (at most 15.8), while the other five lie within the range of C1. By Equation~\eqref{eq:dense}, a return of 92.5 would correspond to staying about 7\,cm from the cube for the whole episode, and 40.0 to about 12\,cm. The C1 average would correspond to about 25\,cm. The rubric can thus teach the robot to approach the cube and stay near it, although C3 never saw the dense reward or the distances in it, but it did so in only some of the runs.
+
+\paragraph{RQ2: VLM rubric versus dense reward.} The dense reward remains far ahead. Its policies succeeded in 96.5\% of episodes (individual seeds from 82\% to 100\%). The gap is even wider for sustained lifting: they kept the cube off the table for 354 of 500 steps on average, C3-Low for 0.67 steps. C3-Low obtained 6\% of the C2 policies' dense return. The rubric reproduces part of the \emph{approach} behaviour but hardly any of the \emph{hold and lift} behaviour.
+
+\subsection{Why does C3 fall short? The sparsity of feedback}
+\label{sec:sparsity}
+
+C3 grades approach, grasp and success, so its reward \emph{content} resembles that of the dense reward. Its \emph{timing} is very different (Table~\ref{tab:frequency}). In a 25-second episode the robot receives feedback five times. Anything that happens and ends between two gradings leaves no trace in the scored frame.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Feedback opportunities in one 500-step episode.}
+  \label{tab:frequency}
+  \begin{tabular}{@{}lrrr@{}}
+    \toprule
+     & \textbf{C2 Dense} & \textbf{C3-Low} & \textbf{C3-High} \\
+    \midrule
+    Steps between rewards & 1 & 100 & 20 \\
+    Time between rewards & 0.05\,s & 5\,s & 1\,s \\
+    Rewards per episode & 500 & 5 & 25 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+Figure~\ref{fig:timing} shows this on a recorded test episode. The robot lifts the cube by almost 8\,cm and drops it within 14 steps. A grader that looks every 100 steps sees a cube on the table both before and after. A grader that looks every 20 steps catches the lift.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{timing.pdf}
+  \caption{A real lift that falls between two gradings (C3-High policy, test episode 17). Filled markers are gradings at which the cube is off the table, hollow markers those at which it is not. Slightly negative clearance occurs when the gripper presses the cube into the simulated table surface.}
+  \label{fig:timing}
+\end{figure}
+
+The training logs show that this is the normal case. For two C3-Low seeds (195546116 and 871736222) we reconstructed the cube's clearance over the last million training steps, 4,000 episodes in total. The cube left the table in 2,182 of them, but in only 76 (3.5\%) was it off the table at one of the five scored steps. Checking the same trajectories every 20 steps would have caught 380 episodes (17.4\%), five times as many. Most lifts were too brief for either schedule. These figures assume a perfect observer and only say what a grader could have \emph{seen}. They suggest a direct next step: grade more often.
+
+\subsection{Follow-up: more frequent feedback for the same budget}
+\label{sec:followup}
+
+\paragraph{Design.} C3-High uses the same rubric, weights, model and SAC settings, but grades every 20 steps from frames at $t-20$, $t-10$ and $t$. Running it for 1.25 million steps would take about 62,665 grades per seed, five times the budget of C3-Low. We instead kept the number of \emph{grades} fixed and stopped at 250,000 steps, after 12,500 grades. 
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{high_frequency.pdf}
+  \caption{C3-High. (a) VLM return per episode, averaged over the latest 50 episodes, for each seed (thin lines) and on average (thick line). (b) Average reward per grade over the latest 1,250 grades, against the number of grades used, averaged over seeds. The C3-Low curve starts later because early grades were archived for only two seeds. Episode returns of the two settings cannot be compared directly, because a C3-High episode contains five times as many grades.}
+  \label{fig:high}
+\end{figure}
+
+\paragraph{Training.} Averaged over three seeds, the VLM return per episode increased from $-36$ in the first 25,000 steps to 234 in the last (Table~\ref{tab:blocks}). The seeds diverged towards the end: seeds 0 and 5 finished at 346 and 326, whereas seed 10 fell from 258 to 30 in the final block. None of the runs had converged. Per grade, C3-High ends slightly above C3-Low (Figure~\ref{fig:high}b), with one fifth of the environment steps.
+
+\begin{table}[t]
+  \centering\small
+  \caption{C3-High: mean VLM return per episode in consecutive blocks of 25,000 steps (50 episodes per seed, mean of three seeds).}
+  \label{tab:blocks}
+  \setlength{\tabcolsep}{4.6pt}
+  \begin{tabular}{@{}lrrrrrrrrrr@{}}
+    \toprule
+    Steps up to (thousands) & 25 & 50 & 75 & 100 & 125 & 150 & 175 & 200 & 225 & 250 \\
+    \midrule
+    Mean VLM return & $-36$ & $-29$ & 10 & 85 & 147 & 134 & 177 & 250 & 235 & 234 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\paragraph{Task performance.} Table~\ref{tab:freqresults} compares the policies from two angles. The first two rows use almost the same number of VLM grades. The last two use the same number of environment steps, for which we tested C3-Low checkpoints at 250,000 steps. A ninth C3-Low seed, whose training was not completed, had already passed this point and is included there.
+
+\begin{table}[t]
+  \centering\small
+  \caption{Effect of grading frequency. Values are means over seeds ($\pm$ SD).}
+  \label{tab:freqresults}
+  \begin{tabular}{@{}lrrrrrr@{}}
+    \toprule
+    \textbf{Method} & \textbf{Steps} & \textbf{Grades} & \textbf{Seeds} & \textbf{Success (\%)} & \textbf{C1 return} & \textbf{C2 return} \\
+    \midrule
+    C3-Low, final & 1,253,300 & 12,530 & 8 & 11.8 $\pm$ 11.8 & 0.67 $\pm$ 1.11 & 24.7 $\pm$ 32.3 \\
+    C3-High & 250,000 & 12,500 & 3 & 37.7 $\pm$ 40.8 & 2.12 $\pm$ 2.25 & 31.8 $\pm$ 40.0 \\
+    C3-Low, checkpoint & 250,000 & 2,500 & 9 & 12.9 $\pm$ 13.2 & 0.31 $\pm$ 0.34 & 4.8 $\pm$ 5.0 \\
+    \bottomrule
+  \end{tabular}
+\end{table}
+
+\emph{Same grading budget.} C3-High reached a mean success rate of 37.7\% (seeds: 32, 81, 0\%) against 11.8\% for C3-Low, and kept the cube off the table for 2.12 steps instead of 0.67, with one fifth of the environment interaction.
+
+\emph{Same number of steps.} After 250,000 steps, C3-Low succeeded in 12.9\% of episodes (nine seeds, from 0\% to 33\%), with C1 and C2 returns of 0.31 and 4.8. Longer training did not improve every seed: seeds 2 and 4 lifted the cube in 17\% and 33\% of episodes at this point, but in none after the full 1.25 million steps. C3-High was higher on all three measures at this point, but it had also used five times as many grades.
+
+Under a comparable VLM query budget, the high-frequency configuration thus achieved a higher mean success rate while using approximately one fifth of the environment interactions, although the outcome varied strongly between seeds. This preliminary result suggests that how visual feedback is spread over training may influence learning efficiency.
+
+\subsection{Did the VLM reward the right behaviour?}
+\label{sec:audit}
+
+The training return of C3 rises strongly while the test results improve only modestly. To understand this gap, we compared the VLM's grades with the simulator state at the same step, over the last million steps of two C3-Low seeds (195546116 and 871736222, 20,000 grades). Figure~\ref{fig:audit} summarises the result.
+
+The VLM reported a lifted cube 492 times, but the cube was off the table in only one of these scored frames, and in 86 cases (17\%) at any point during the preceding 100 steps. It reported a grasp 2,395 times, but the gripper was within 5\,cm of the cube's centre in only 215 cases (9\%). The reaching score was more informative but noisy: when the distance changed by more than 1\,cm, its sign was correct in 46\% of cases, wrong in 29\% and zero in the rest.
+
+\begin{figure}[t]
+  \centering
+  \includegraphics[width=\linewidth]{grader_audit.pdf}
+  \caption{Checking the VLM against the simulator (two C3-Low seeds, last million steps). (a) Distance between gripper and cube centre whenever the VLM reported a grasp. (b) What had happened when the VLM reported a lift.}
+  \label{fig:audit}
+\end{figure}
+
+These errors matter because a single false success earns 100 points. In both seeds, success grades increased during the audited period while the number of episodes with a real lift decreased. The rise in training return is therefore at least partly a rise in false reports, an instance of the reward misalignment described in Section~\ref{sec:background}. The other seeds point in the same direction: seed 4 received 422 success grades between 250,000 and 1,250,000 steps, the most among seeds 0 to 5, yet its final policy never lifted the cube in the test.
+
+\section{Discussion}
+\label{sec:discussion}
+
+\paragraph{Answers to the research questions.} \emph{RQ1.} Partly. C3-Low exceeded C1 on average in success (11.8\% against 6.9\%) and in dense return (24.7 against 3.1), and more of its policies learned to lift (five of eight against two of ten). The variation between seeds is too large to call the difference in success established. \emph{RQ2.} Not close. The dense reward led to 96.5\% success and to sustained lifts, and C3-Low earned 6\% of its dense return. \emph{RQ3.} Concentrating the same number of grades in a shorter run gave a higher mean success rate (37.7\% against 11.8\%) with one fifth of the robot experience, but individual seeds ranged from 0\% to 81\%. We regard this as a preliminary result.
+
+\paragraph{Reward engineering versus inference cost.} This is the central trade-off of the approach. C2 needs an equation, tuned weights and exact state. C3 needs three sentences, two weights and a success bonus, a camera and 20 labelled examples. In exchange, C3 needs inference. Each seed made about 12,600 calls (including retries) at a median of 3.6 seconds. That is roughly 12.6 hours of model time, spread over five parallel graders, and about \$11 per seed at the API-equivalent price reported by the client. The simulator rewards of C1 and C2 cost practically nothing. We did not measure how long people need to design either reward, so we do not claim that C3 lowers the \emph{total} cost. It shifts the cost from physical modelling to inference and to checking the grader.
+
+\paragraph{Frequency and accuracy are separate problems.} Section~\ref{sec:sparsity} shows that a perfect grader looking every 100 steps would still miss most lifts. Section~\ref{sec:audit} shows that our grader also misjudged most of what it did see. Grading more often addresses only the first problem. If most positive grades are wrong, more grades can also mean more misleading rewards. A sensible use of a limited budget may therefore be fewer but better grades: triggering the grader when the image changes near the cube, asking twice before paying the success bonus, using a close-up camera, or sending more frames per call so that brief events are visible. We have not tested these options.
+
+\paragraph{Judge rewards by more than one measure.} Success rate alone would have hidden much of what we found. The dense return shows whether a policy learned to approach the cube, the sparse return how long it holds on, and the audit whether the reward meant what it said. We recommend reporting all of them when a learned model supplies the reward.
+
+\section{Limitations}
+\label{sec:limits}
+\begin{itemize}
+  \item \textbf{Fewer and shorter VLM runs.} C1 and C2 were each trained with ten seeds. Because of the cost of VLM inference (Section~\ref{sec:setup}), C3 was limited to eight completed seeds for C3-Low and three for C3-High, and C3-High was trained for only 250,000 steps instead of 1,253,300. We therefore make no claims of statistical significance.
+  \item \textbf{Variation between seeds.} Two of the three C3-High seeds learned to lift the cube (32\% and 81\% success), while the third did not (0\%). Three of the eight C3-Low seeds also never lifted it. More seeds are needed to estimate the effect of grading frequency reliably.
+  \item \textbf{Incomplete convergence.} The VLM curves were still changing when training ended, so longer training might alter the results.
+  
+\end{itemize}
+
+
+
+\section{Conclusion}
+\label{sec:conclusion}
+
+We asked whether a short rubric in plain language, applied by a VLM to camera images, can stand in for a hand-written reward in robotic cube lifting. The answer is a partial yes. With no physical quantity in the reward, some policies learned to approach the cube and sometimes lift it. Mean success was 11.8\% where the sparse reward reached 6.9\%, and the policies earned more of the conventional dense reward than sparse-reward policies did, but the outcome differed strongly between seeds. It remained well below the 96.5\% of the dense reward.
+
+Two practical takeaways stand out. Grading every 100 steps can miss brief lifts. Five times more frequent feedback achieved 37.7\% mean success within the same VLM budget using a fifth of the experience, with large differences between seeds. In addition, the VLM sometimes reported grasps and lifts that had not occurred, so rising training returns did not always reflect true progress. Next, we plan to scale up the frequency comparison and validate the grader’s accuracy on images from the learning policy before committing full training budgets. Natural-language rubrics lower the barrier to reward design; improving their reliability is the natural next challenge.
+
+\begin{thebibliography}{99}\small
+\bibitem{amodei2016concrete} D.~Amodei, C.~Olah, J.~Steinhardt, P.~Christiano, J.~Schulman, and D.~Man\'e. Concrete problems in AI safety. \emph{arXiv:1606.06565}, 2016.
+\bibitem{fu2024furl} Y.~Fu, H.~Zhang, D.~Wu, W.~Xu, and B.~Boulet. FuRL: Visual-language models as fuzzy rewards for reinforcement learning. In \emph{International Conference on Machine Learning (ICML)}, 2024.
+\bibitem{gunjal2025rubrics} A.~Gunjal et al. Rubrics as rewards: Reinforcement learning beyond verifiable domains. \emph{arXiv:2507.17746}, 2025.
+\bibitem{haarnoja2018sac} T.~Haarnoja, A.~Zhou, P.~Abbeel, and S.~Levine. Soft actor-critic: Off-policy maximum entropy deep reinforcement learning with a stochastic actor. In \emph{ICML}, 2018.
+\bibitem{ma2024eureka} Y.~J.~Ma et al. Eureka: Human-level reward design via coding large language models. In \emph{International Conference on Learning Representations (ICLR)}, 2024.
+\bibitem{ng1999shaping} A.~Y.~Ng, D.~Harada, and S.~Russell. Policy invariance under reward transformations: Theory and application to reward shaping. In \emph{ICML}, 1999.
+\bibitem{raffin2021sb3} A.~Raffin, A.~Hill, A.~Gleave, A.~Kanervisto, M.~Ernestus, and N.~Dormann. Stable-Baselines3: Reliable reinforcement learning implementations. \emph{Journal of Machine Learning Research}, 22(268):1--8, 2021.
+\bibitem{rocamonde2024vlmrm} J.~Rocamonde, V.~Montesinos, E.~Nava, E.~Perez, and D.~Lindner. Vision-language models are zero-shot reward models for reinforcement learning. In \emph{ICLR}, 2024.
+\bibitem{todorov2012mujoco} E.~Todorov, T.~Erez, and Y.~Tassa. MuJoCo: A physics engine for model-based control. In \emph{IEEE/RSJ International Conference on Intelligent Robots and Systems (IROS)}, 2012.
+\bibitem{wang2024rlvlmf} Y.~Wang, Z.~Sun, J.~Zhang, Z.~Xian, E.~Biyik, D.~Held, and Z.~Erickson. RL-VLM-F: Reinforcement learning from vision language foundation model feedback. In \emph{ICML}, 2024.
+\bibitem{zhu2020robosuite} Y.~Zhu et al. robosuite: A modular simulation framework and benchmark for robot learning. \emph{arXiv:2009.12293}, 2020.
+\end{thebibliography}
+
+\appendix
+\section{Reproducing the experiments}
+\label{app:repro}
+
+\paragraph{Code and software.} The project repository is \url{https://github.com/Wenfei-Yuan/Rubric-Based-Robot-RL}. We used Python~3.12 with \texttt{robosuite}~1.5.2, \texttt{mujoco}~3.3.7, \texttt{stable-baselines3}~2.7.1, \texttt{torch}~2.7.1, \texttt{gymnasium}~1.2.2 and \texttt{numpy}~1.26.4. The versions are pinned in \texttt{requirements-lift.txt}.
+
+
+
+
+
+
+
+
+
+\section{Hyperparameters}
+\label{app:hyper}
+
+\begin{center}\small
+\begin{tabular}{@{}ll@{\hspace{2.5em}}ll@{}}
+  \toprule
+  \textbf{SAC setting} & \textbf{Value} & \textbf{Task and grading} & \textbf{Value} \\
+  \midrule
+  Hidden layers (actor, critics) & 256, 256 & Controller & OSC pose, 20\,Hz \\
+  Learning rate, actor and entropy & 0.001 & Episode length & 500 steps \\
+  Learning rate, critics & 0.0005 & Camera frames & $512\times384$ pixels \\
+  Batch size & 128 & Front camera & $15^\circ$ down, 1.3\,m \\
+  Replay buffer & 1,000,000 & Oblique camera & $28^\circ$ down, 0.65\,m \\
+  Discount $\gamma$ & 0.99 & VLM & \texttt{claude-haiku-5-5} \\
+  Target smoothing $\tau$ & 0.005 & Reasoning effort & low \\
+  Target update interval & 5 & Example library & 20 pairs, 4 scripts \\
+  Entropy coefficient & automatic & Parallel simulators & 1 (C1, C2), 5 (C3) \\
+  Random warm-up & 3,300 steps & C1, C2 seeds & 0--9 \\
+  Updates & 1,000 per 2,500 steps & C3-High seeds & 0, 5, 10 \\
+  \bottomrule
+\end{tabular}
+\end{center}
+
+\section{Prompt}
+\label{app:prompt}
+
+The following text accompanies the five images. The scores in the first sentence belong to the retrieved example, here one in which the cube is approached but not yet touched.
+
+\begin{lstlisting}
+Images 1 and 2 are the start and end of a separate demonstration. Its scores in the
+requested order are [1, 0, 0]. Evaluate ONLY images 3, 4 and 5, a new sequence in
+chronological order. Current means image 5. Use only these images. Do not use tools.
+
+You are evaluating a robot performing a cube-lifting task.
+
+Target images 3, 4 and 5 show, in order, the previous state, an intermediate state,
+and the current state.
+
+Evaluate the following criteria:
+
+1. Reaching [-1, 1]:
+From image 3 to image 5, how much closer or farther has the gripper moved relative to
+the red cube? Positive means closer, negative means farther, and zero means no
+significant change.
+
+2. Grasping {0, 1}:
+Is the gripper currently grasping the red cube?
+
+3. Success {0, 1}:
+Has the robot successfully lifted the red cube off the table?
+
+Return only [reaching, grasping, success].
+\end{lstlisting}
+
+
+\end{document}

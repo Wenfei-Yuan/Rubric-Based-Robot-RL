@@ -1,0 +1,16 @@
+{
+  "seed": 1,
+  "steps": 1253300,
+  "updates": 500000,
+  "warmup_seconds": 47.32800000000134,
+  "train_seconds": 21419.172,
+  "lr_actor_critic_alpha": [
+    0.001,
+    0.0005,
+    0.001
+  ],
+  "eval_seed": 20001,
+  "episodes": 50,
+  "success_rate": 0.58,
+  "mean_return": 302.6214774573763
+}

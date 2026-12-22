@@ -1,0 +1,96 @@
+{
+  "group": "C3",
+  "items": [
+    "Reaching",
+    "Grasping",
+    "Success"
+  ],
+  "weights": [
+    10,
+    40,
+    0
+  ],
+  "base": null,
+  "reward": "100 if Success else 10*Reaching + 40*Grasping at query, zero otherwise",
+  "prompt": "You are evaluating a robot performing a cube-lifting task.\n\nTarget images 3, 4 and 5 show, in order,\nthe previous state, an intermediate state,\nand the current state.\n\nEvaluate the following criteria:\n\n1. Reaching [-1, 1]:\nFrom image 3 to image 5, how much closer or farther has the gripper moved\nrelative to the red cube?\nPositive means closer, negative means farther,\nand zero means no significant change.\n\n2. Grasping {0, 1}:\nIs the gripper currently grasping the red cube?\n\n3. Success {0, 1}:\nHas the robot successfully lifted the red cube\noff the table?\n\nReturn only [reaching, grasping, success].",
+  "target_offsets": [
+    -100,
+    -50,
+    0
+  ],
+  "reference_frames": 2,
+  "reference_sha256": "ea62dab874d567a2d6c7275ad6f7fd4ff737e93394e5aa1d0002079abe7457fd",
+  "camera": {
+    "yaw": 0,
+    "pitch": 15,
+    "distance": 1.3,
+    "look": [
+      -0.1,
+      0.0,
+      1.0
+    ],
+    "width": 512,
+    "height": 384
+  },
+  "lift_reward": 100,
+  "reward_range": [
+    -10,
+    100
+  ],
+  "seed": 871736222,
+  "env_seeds": [
+    871736222,
+    871736223,
+    871736224,
+    871736225,
+    871736226
+  ],
+  "environments": 5,
+  "policies": 1,
+  "graders": 5,
+  "model": "claude-haiku-5-5",
+  "interval_per_env": 100,
+  "torch_version": "2.7.1+cu126",
+  "total_steps": 1253300,
+  "warmup": 3300,
+  "collect": 2500,
+  "updates": 1000,
+  "critic_lr": 0.0005,
+  "sac": {
+    "policy": "MlpPolicy",
+    "device": "cuda:0",
+    "policy_kwargs": {
+      "net_arch": [
+        256,
+        256
+      ]
+    },
+    "learning_rate": 0.001,
+    "batch_size": 128,
+    "buffer_size": 1000000,
+    "gamma": 0.99,
+    "tau": 0.005,
+    "ent_coef": "auto",
+    "target_entropy": "auto",
+    "learning_starts": 3300,
+    "train_freq": 500,
+    "gradient_steps": 1000,
+    "target_update_interval": 5
+  },
+  "env": {
+    "env_name": "Lift",
+    "robots": "Panda",
+    "control_freq": 20,
+    "horizon": 500,
+    "reward_scale": 1.0,
+    "use_object_obs": true,
+    "use_camera_obs": false,
+    "has_renderer": false,
+    "has_offscreen_renderer": true,
+    "hard_reset": false,
+    "ignore_done": false
+  },
+  "eval_seed": 20001,
+  "episodes": 50,
+  "test": false
+}

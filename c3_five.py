@@ -3,8 +3,13 @@
 --stop-at N (a multiple of 50,000 total steps) ends the session right after the step-N checkpoint and
 keeps a copy, checkpoint_<N>.zip, that rotation never overwrites. Run --start again, with a larger
 --stop-at or none, to resume from the newest checkpoint. The setting is not part of the configuration.
+
+--switch-camera resumes a run whose saved configuration differs from the current one only in the grader
+camera and its demonstration images (seed 195546116: oblique to 500k, then front). The old configuration is
+kept as config_before_<step>.json and the switch is recorded in camera_switch.json, in both folders.
 """
 import os, sys, json, argparse, msvcrt, shutil
+from zipfile import ZipFile
 from pathlib import Path
 from functools import partial
 from concurrent.futures import ThreadPoolExecutor
@@ -29,7 +34,7 @@ from c3_full import (DirectRagStream,create_scorer,make_env,LiftSAC,cfg,torch,np
                      advance,next_step,restore,snapshot,save_json,save_losses,stamp,
                      evaluate,clock,CHECK,MODEL,C3_REWARD,c3_reward,FRONT,FRONT_RECORD)
 from c3_queue import CLI,STORE
-from image_rag.three.score import settings
+from image_rag.three.front import settings
 from stable_baselines3.common.vec_env import SubprocVecEnv
 N=5
 
@@ -111,7 +116,26 @@ class FiveEnvs(SubprocVecEnv):
         self.applied=self.t
         return metrics
 
-def train(seed,folder,store,test,cpu,stop_at=None):
+SWITCHABLE={"camera","reference_sha256"}
+
+def newest_resume(store):
+    return sorted(store.glob("resume_*.zip"),key=lambda p:p.stat().st_mtime,reverse=True)
+
+def accept_config(paths,config,switch_at=None):
+    """Write config to each path; refuse a different saved config unless it is a recorded camera switch."""
+    for path in paths:
+        if path.exists():
+            old=json.loads(path.read_text())
+            if old!=config:
+                changed=sorted(k for k in old.keys()|config.keys() if old.get(k)!=config.get(k))
+                if switch_at is None or not set(changed)<=SWITCHABLE or path.with_name("camera_switch.json").exists():
+                    raise RuntimeError(f"Configuration mismatch: {changed}")
+                save_json(path.with_name(f"config_before_{switch_at:07}.json"),old)
+                save_json(path.with_name("camera_switch.json"),dict(at_steps=switch_at,switched=stamp(),
+                          before={k:old.get(k) for k in changed},after={k:config.get(k) for k in changed}))
+        save_json(path,config)
+
+def train(seed,folder,store,test,cpu,stop_at=None,switch=False):
     stop_at=stop_at or cfg.STEPS
     torch.set_num_threads(1)
     device="cpu" if cpu else "cuda:0"
@@ -129,16 +153,18 @@ def train(seed,folder,store,test,cpu,stop_at=None):
                 total_steps=cfg.STEPS,warmup=cfg.WARMUP,collect=cfg.COLLECT,updates=cfg.UPDATES,
                 critic_lr=cfg.CRITIC_LR,sac=sac,env=dict(cfg.ENV,has_offscreen_renderer=True),
                 eval_seed=cfg.EVAL_SEED,episodes=cfg.ROLLOUTS,test=test)
-    for path in (folder/"config.json",store/"config.json"):
-        if path.exists() and json.loads(path.read_text())!=config: raise RuntimeError("Configuration mismatch")
-        save_json(path,config)
+    switch_at=None
+    if switch:
+        with ZipFile(newest_resume(store)[0]) as z:
+            switch_at=json.loads(z.read("state.json"))["steps"]
+    accept_config((folder/"config.json",store/"config.json"),config,switch_at)
     if (folder/"result.json").exists():
         return
     start=clock()
     vec=FiveEnvs(seed,store,test)
     try:
         state=dict(group="C3",seed=seed,started=stamp())
-        files=sorted(store.glob("resume_*.zip"),key=lambda p:p.stat().st_mtime,reverse=True)
+        files=newest_resume(store)
         if files and not test:
             for checkpoint in files:
                 try:
@@ -151,6 +177,8 @@ def train(seed,folder,store,test,cpu,stop_at=None):
                 raise RuntimeError("No valid snapshot")
         else:
             model=LiftSAC(env=vec,seed=seed,**sac)
+        if switch_at is not None and vec.t!=switch_at:
+            raise RuntimeError(f"Camera switch recorded at {switch_at} but resumed at {vec.t}")
         assert model.n_envs==5 and str(model.device)==device
         assert all(str(p.device)==device for p in model.policy.parameters())
         workers=[p.pid for p in vec.processes]
@@ -209,6 +237,8 @@ if __name__=="__main__":
     mode.add_argument("--start",action="store_true")
     mode.add_argument("--cpu-test",action="store_true")
     mode.add_argument("--gpu-test",action="store_true")
+    parser.add_argument("--switch-camera",action="store_true",
+                        help="resume a run saved with another grader camera (see the module docstring)")
     parser.add_argument("--stop-at",type=int,default=cfg.STEPS,
                         help="total steps at which to save a kept checkpoint and stop (multiple of 50000)")
     args=parser.parse_args()
@@ -221,4 +251,4 @@ if __name__=="__main__":
     with (store/"learner.lock").open("a+b") as lock:
         lock.seek(0)
         msvcrt.locking(lock.fileno(),msvcrt.LK_NBLCK,1)
-        train(args.seed,folder,store,not args.start,args.cpu_test,args.stop_at)
+        train(args.seed,folder,store,not args.start,args.cpu_test,args.stop_at,args.switch_camera)
